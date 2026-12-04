@@ -76,16 +76,18 @@ async function watch(j: JarRecord) {
   const now = Number(head.timestamp);
   let tr = tracks.get(j.name);
   if (!tr) {
-    tr = { anchor: now, lastRepriced: 0, fromBlock: head.number, lastHoldLog: 0 };
+    tr = { anchor: now, lastRepriced: 0, fromBlock: head.number - 1n, lastHoldLog: 0 };
     tracks.set(j.name, tr);
     log({ jar: j.name, event: "watching", block: head.number });
     return;
   }
 
   // New releases since the last poll, timed by their blocks.
-  // No new block since the last poll (Sepolia blocks are 12 s, we poll every 5 s): nothing to read yet.
-  const events = head.number > tr.fromBlock
-    ? await pub.getContractEvents({ address: j.releaser, abi: [released], eventName: "Released", fromBlock: tr.fromBlock + 1n, toBlock: head.number })
+  // Read events one block behind the head: public RPCs are load-balanced and the node serving getLogs can be a block
+  // behind the one that reported the head. Skip when there is no new block yet (Sepolia: 12 s blocks, 5 s polls).
+  const upTo = head.number - 1n;
+  const events = upTo > tr.fromBlock
+    ? await pub.getContractEvents({ address: j.releaser, abi: [released], eventName: "Released", fromBlock: tr.fromBlock + 1n, toBlock: upTo })
     : [];
   for (const e of events) {
     const t = await timeOf(e.blockNumber!);
@@ -94,7 +96,7 @@ async function watch(j: JarRecord) {
     tr.paid = e.args.threshold!;
     log({ jar: j.name, event: "release-seen", nonce: e.args.nonce, paid: e.args.threshold, by: e.args.recipient, interval: t - tr.previousRelease, tx: e.transactionHash });
   }
-  tr.fromBlock = head.number;
+  if (upTo > tr.fromBlock) tr.fromBlock = upTo;
 
   const price = await pub.readContract({ address: j.releaser, abi: releaserAbi, functionName: "threshold", blockNumber: head.number });
   const value = await jarValue(j, head.number);
