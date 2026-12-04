@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "swap-integration": {
+      "commit": "989dbafd07009769826f8692fe09b2cb2f686a24",
+      "computedHash": "c58861fe7f0528fa0bc035e265cd9f778780ae370367736388ffcb92719579b5",
+      "skillPath": "packages/plugins/uniswap-trading/skills/swap-integration/SKILL.md",
+      "source": "Uniswap/uniswap-ai",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

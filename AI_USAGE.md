@@ -11,3 +11,16 @@ is listed below as founder-written, AI-assisted or AI-generated, and the spec an
 | `README.md`, `SPEC.md`, `foundry.toml` | AI-assisted |
 
 Updated as the build goes on.
+
+## Tools and skills
+
+- Claude Code, directed by the founder, for planning, code and docs.
+- Uniswap's official `swap-integration` agent skill (MIT, github.com/Uniswap/uniswap-ai), installed with
+  `npx skills add uniswap/uniswap-ai --skill swap-integration`, kept in `.claude/skills/` and pinned in
+  `skills-lock.json`. Used as the reference for Trading API calls.
+
+| File | Status |
+|---|---|
+| `script/DeployDemo.s.sol`, `scripts/local-race.sh` | AI-generated, run and checked by the founder |
+| `agents/decide.ts`, `agents/decide.test.ts` | AI-generated; strategy values chosen by the founder |
+| `deployments/*.json`, `DECISIONS.md` | AI-assisted |
