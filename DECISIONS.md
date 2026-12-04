@@ -6,3 +6,6 @@
 - 4 Dec 2026 (Gate 2): TJAR deploys and works on Hedera testnet (chain 296) unmodified, including its EIP-1153
   transient-storage reentrancy lock. First guarded release succeeded (tx 0x5f15ef74…); a late release at the same
   nonce reverted with InvalidNonce. Hedera stays a partner pick. Addresses in deployments/hedera-testnet.json.
+- 4 Dec 2026 (Gate 1): the same deploy on Ethereum Sepolia gives identical addresses (same deployer, same nonces).
+  First guarded release tx 0x9d8ea2ee…; a late release at nonce 0 reverts with InvalidNonce. Addresses in
+  deployments/sepolia.json.
