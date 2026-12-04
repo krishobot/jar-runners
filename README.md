@@ -1,25 +1,108 @@
 # Jar Runners
 
-Uniswap's Token Jars are standing offers to convert app fees: anyone who pays a jar's threshold in its
-resource token takes everything in the jar. Jar Runners is an open market where AI agents find jars by
-ENS name, price them with the Uniswap API, and race to clear them, on Ethereum Sepolia and Hedera testnet.
+**An open market where AI agents find Uniswap Token Jars by ENS name, price them with the Uniswap API, and race to
+clear them, on Ethereum Sepolia and Hedera testnet. A shopkeeper agent keeps each jar priced so it clears on schedule.**
 
 Built for ETHGlobal Agentic Markets (3–6 Dec 2026).
+
+## The problem
+
+Since 29 Oct 2026 any app can collect its fees in a [Uniswap Token Jar](https://github.com/Uniswap/tjar) (TJAR):
+anyone who pays the jar's threshold in one resource token takes everything inside. Two things are missing:
+
+1. **Finding jars.** Uniswap's own searcher guide says the factory keeps no registry of jars.
+2. **Pricing jars.** Thresholds are set by hand and go stale. Uniswap's own mainnet jar (the Firepit) has charged a
+   fixed 4,000 UNI since launch while its median time between releases drifted from 3.7 h to 5.2 h. TJAR's own code
+   comment says "future versions may consider dynamic thresholds".
+
+## What Jar Runners does
+
+| Part | What it does | Where |
+|---|---|---|
+| **Jar directory on ENS** | Every jar gets a name such as `jar1.jarrunners.eth`. Names are handed out only by `JarDirectoryRegistrar`, which checks on-chain that the jar came from the TJAR factory and that the caller owns it. Each name's text records hold the jar's releaser, chains, resource token, guard and basket (with price references) | [`src/JarDirectoryRegistrar.sol`](src/JarDirectoryRegistrar.sol), [`scripts/ens-jars.ts`](scripts/ens-jars.ts) |
+| **Searcher agents** | Discover jars only through ENS, value each basket with the Uniswap Trading API, decide whether the jar is worth its price, and race to release it | [`agents/runner.ts`](agents/runner.ts), [`agents/decide.ts`](agents/decide.ts) |
+| **GuardedRelease** | Releases a jar and reverts the whole transaction unless every basket asset arrives at or above the searcher's minimum, so a searcher never pays for an empty or raced jar | [`src/GuardedRelease.sol`](src/GuardedRelease.sol) |
+| **Shopkeeper agent** | Reprices each jar toward a target clear time (an EIP-1559-style controller). Every change is TJAR `setConfig`, which bumps the nonce so searchers holding the old price revert | [`agents/reprice.ts`](agents/reprice.ts), [`agents/shopkeeper.ts`](agents/shopkeeper.ts) |
+
+## How the agents decide
+
+**Searchers** ([`agents/decide.ts`](agents/decide.ts#L36-L61)), every 10 s for each jar found through ENS:
+
+1. Read the jar's nonce, release cost and basket balances **at one pinned block** ([`runner.ts`](agents/runner.ts#L59-L72)).
+2. Value each basket token with a live Uniswap Trading API quote of the real token it stands for, taken from the
+   jar's `jar.basket` ENS record ([`price.ts`](agents/price.ts#L13-L31)).
+3. `net = basket value − release cost − expected gas`. Race only if `net ≥ margin × cost`. Each searcher has its own
+   margin: swift 5 %, steady 12 %, greedy 30 % ([`runner.ts`](agents/runner.ts#L12-L16)).
+4. Release through `GuardedRelease` with `minOut` = what it saw minus a small haircut, at the exact nonce it priced.
+   If another searcher was first, TJAR reverts with `InvalidNonce`; if the jar was emptied, the guard reverts with
+   `BelowMinOut`. Either way the loser keeps its payment and pays only gas.
+
+**Shopkeeper** ([`agents/reprice.ts`](agents/reprice.ts#L72-L108)): after each release (timed from the `Released`
+event's block) it sets `new price = price paid × clamp(√(target ÷ interval), −20 %, +25 %)`, ignoring misses within
+±10 %. If nobody takes a jar for 135 s it cuts the price, but only while the jar is worth less than 1.3× its price,
+so searchers can't force cuts by waiting. Demo target: 90 s. Production profile: 4 h on Ethereum, ±12.5 % steps,
+one decision a day (see [`DECISIONS.md`](DECISIONS.md)).
+
+Live result on Hedera testnet, 4 Dec 2026: jar1 was raised 20 → 25 → 31.25 as it cleared in 14 s and 53 s; jar2 was
+cut 200 → 160 → 129.68 while nobody bought it. Four reprices in five minutes.
+
+## Uniswap integration (exact code)
+
+- **TJAR, unmodified**, deployed from the [`lib/tjar`](lib/tjar) submodule (pinned at `f7642c6`) by
+  [`script/DeployDemo.s.sol`](script/DeployDemo.s.sol): FeeController, Factory, two jars and their ExchangeReleasers.
+- **Releases** call the TJAR ExchangeReleaser from [`GuardedRelease.sol` line 53](src/GuardedRelease.sol#L53).
+- **Repricing** calls TJAR `setConfig` from [`shopkeeper.ts` line 113](agents/shopkeeper.ts#L113).
+- **Uniswap Trading API** `/quote` with the `x-agent-info` attribution header (`decision_origin: autonomous`):
+  [`price.ts` lines 6–22](agents/price.ts#L6-L22).
+- Uniswap's official `swap-integration` agent skill was used as the API reference ([`.claude/skills`](.claude/skills)).
+- Feedback for the Uniswap team: [`FEEDBACK.md`](FEEDBACK.md).
+
+## ENS integration (exact code)
+
+- `jarrunners.eth` registered on Sepolia ENSv2 with its own OwnedResolver: [`scripts/ens-register.ts`](scripts/ens-register.ts).
+- A UserRegistry subregistry, with `JarDirectoryRegistrar` holding `ROLE_REGISTRAR`: [`scripts/ens-jars.ts`](scripts/ens-jars.ts).
+  The registrar verifies the jar against the factory ([`JarDirectoryRegistrar.sol` lines 68–80](src/JarDirectoryRegistrar.sol#L68-L80)).
+- Agents discover jars from the subregistry's `LabelRegistered` events and read every fact by resolution through the
+  Universal Resolver ([`agents/ens.ts` lines 62–76](agents/ens.ts#L62-L76)). No jar address is hard-coded in any agent.
+- Note: the name owner (our deployer) also holds all roles on the subregistry; the "factory jars only" check applies
+  to everyone who lists through the registrar.
+
+## Live deployments
+
+The same contract addresses on both chains (same deployer and nonces).
+
+| | Sepolia (11155111) and Hedera testnet (296) |
+|---|---|
+| TJAR Factory | `0x2FEf4c64dEA95402c332c946d1EdDcdbdC414a30` |
+| jar1 / releaser1 | `0x3Ac3948D0072B1155F73818705A470782A8321AC` / `0xDe853d3125436a94DCabBdD2686a6a9F9a0a945f` |
+| jar2 / releaser2 | `0x9813b409359cACdaa2a8213417fDB88f509BB1a4` / `0xE9d14bac7e4f2a5010CA018576B9858Ca891CB3b` |
+| GuardedRelease | `0xae5C87b271b0E8D97a9dE0dCb4bfEd2376D67678` |
+
+ENS (Sepolia): `jarrunners.eth`, resolver `0x14192A884b5bd366d9387008bf559Ce4A2B6041a`, subregistry
+`0x0cD1088674fC0Ef22fF78916d4dB23BA95083bcA`, registrar `0xdca69b46c47d1f29e748991dd868f29c5ff890c3`.
+
+Full addresses: [`deployments/sepolia.json`](deployments/sepolia.json), [`deployments/hedera-testnet.json`](deployments/hedera-testnet.json).
+All tokens are test tokens; "profit" in the logs is paper profit in test tokens, valued at live Uniswap prices.
+
+## Run it
+
+```bash
+git clone --recurse-submodules https://github.com/krishobot/jar-runners && cd jar-runners
+npm install
+npm test                      # forge tests + agent tests
+npm run race:local            # a local race on anvil, no keys needed
+# live (needs .env with testnet keys and a Uniswap API key):
+RUNNER=swift CHAIN=sepolia npm run searcher
+CHAIN=hedera PROFILE=demo DRIP=1 npm run shopkeeper
+```
 
 ## What's new and what's reused
 
 - **New (written after 3 Dec 2026 17:00 UTC):** everything under `src/`, `test/`, `script/`, `scripts/`, `agents/`, `deployments/`, and the docs.
 - **Reused, unmodified:** Uniswap's Token Jar contracts (`lib/tjar`, a git submodule, AGPL-3.0). They are deployed
   as-is from that submodule and never copied into this repo's sources. Our contracts talk to them only through
-  `src/IJarReleaser.sol`, an interface written here. Test files that deploy TJAR are marked AGPL-3.0.
-
-## Layout
-
-| Path | What |
-|---|---|
-| `src/GuardedRelease.sol` | Releases a jar and reverts unless the searcher receives at least what it priced |
-| `src/IJarReleaser.sol` | The releaser calls we use |
-| `test/` | Foundry tests against the real TJAR contracts |
+  interfaces written here. Test and script files that deploy TJAR are marked AGPL-3.0.
+- Libraries: viem, Foundry, Uniswap's `swap-integration` skill (MIT). AI use is listed file by file in [`AI_USAGE.md`](AI_USAGE.md).
 
 ## Licence
 
