@@ -57,12 +57,15 @@ async function ensureAllowance(resource: `0x${string}`, guard: `0x${string}`) {
 }
 
 async function look(j: JarRecord) {
+  // Read everything at one block, so the nonce and the balances describe the same moment
+  // (public RPC endpoints are load-balanced and can lag each other by a block or two).
+  const blockNumber = await pub.getBlockNumber();
   const [nonce, [cost]] = await Promise.all([
-    pub.readContract({ address: j.releaser, abi: releaserAbi, functionName: "nonce" }),
-    pub.readContract({ address: j.releaser, abi: releaserAbi, functionName: "releaseCost" }),
+    pub.readContract({ address: j.releaser, abi: releaserAbi, functionName: "nonce", blockNumber }),
+    pub.readContract({ address: j.releaser, abi: releaserAbi, functionName: "releaseCost", blockNumber }),
   ]);
   const basket = await Promise.all(j.basket.map(async (b) => {
-    const amount = await pub.readContract({ address: b.token, abi: erc20Abi, functionName: "balanceOf", args: [j.jar] });
+    const amount = await pub.readContract({ address: b.token, abi: erc20Abi, functionName: "balanceOf", args: [j.jar], blockNumber });
     return { token: b.token, amount, value: await quote(b, amount) };
   }));
   return { name: j.name, nonce, cost, basket };
@@ -85,7 +88,7 @@ async function tick(jars: JarRecord[]) {
       log({ jar: j.name, event: r.status === "success" ? "won" : "lost", tx: hash, nonce: d.nonce });
     } catch (e) {
       const msg = (e as { shortMessage?: string; message: string }).shortMessage ?? (e as Error).message;
-      log({ jar: j.name, event: /InvalidNonce|0x756688fe/.test(msg) ? "lost-race" : "error", error: msg.slice(0, 200) });
+      log({ jar: j.name, event: /InvalidNonce|0x756688fe/.test(msg) ? "lost-race" : /BelowMinOut|0xf5a8d998/.test(msg) ? "guard-saved" : "error", error: msg.slice(0, 200) });
     }
   }
 }
