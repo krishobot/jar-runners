@@ -30,3 +30,12 @@
 - 4 Dec 2026: shopkeeper agent. Rule: a jar emptied within 120 s of the previous release gets +15%; a jar untouched
   for 600 s gets -10%; floor 20 jrUSDC, ceiling 2,000 jrUSDC. Each change is TJAR setConfig, which bumps the nonce.
   With DRIP=1 it also pays demo app fees into the jars (0.0005 jrWBTC + 3 jrUNI into jar1, 6 jrLINK into jar2).
+- 4 Dec 2026: repricing rule replaced (founder approved the values; source: reports/Token Jar repricing policy.md in
+  the founder's research folder). It steers each jar toward a target clear time, EIP-1559 style:
+  new = paid x clamp(sqrt(T/I), -20%, +25%) with a +/-10% deadband. Quiet rule: after 135 s with no release, cut
+  by up to 20%, but only while the jar is worth less than 1.3x its price (so searchers can't force cuts by waiting).
+  Demo T = 90 s, floor 10, ceiling 400 jrUSDC. README profile: T = 4 h on Ethereum (the Firepit's median gap is
+  4.15 h), +/-12.5% steps, daily decisions. Releases are timed from Released events' block timestamps.
+- 4 Dec 2026, live on Hedera testnet (12:24-12:30 UTC): jar1 raised 20 -> 25 (cleared in 14 s) -> 31.25 (cleared in
+  53 s); jar2 cut 200 -> 160 -> 129.68 (quiet, worth less than the guard). That is 4 reprices in about 5 minutes,
+  with races won by steady (1) and swift (2).

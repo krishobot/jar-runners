@@ -105,7 +105,7 @@ async function main() {
     }
     await tick(jars);
     if (process.env.ONCE) break;
-    await new Promise((r) => setTimeout(r, 15_000));
+    await new Promise((r) => setTimeout(r, Number(process.env.RUNNER_EVERY_MS ?? 10_000)));
   }
 }
 
