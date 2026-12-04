@@ -1,0 +1,22 @@
+{
+  "chainId": 11155111,
+  "network": "Ethereum Sepolia",
+  "deployedAt": "2026-12-04",
+  "deployer": "0x7ea09E575aBE281D343Acd0ba109d04633B38660",
+  "tokens": {
+    "jrUSDC": "0xaDDe37ad7238ee0Beb4147e2B79bc69ab6C5FE4c",
+    "jrWBTC": "0xDb4f575850Cc0Dd40ecE66f381a764edC11707B9",
+    "jrUNI": "0x3E1e668ED6E9de53f74FD278C2c361C8c23672ff",
+    "jrLINK": "0x3B3189E0c824FdEbEE43b46687d4D6F75AB50439"
+  },
+  "tjar": {
+    "feeController": "0xd8322760CbdBDc35B39e6Fc90619DA7bb63125F7",
+    "factory": "0x2FEf4c64dEA95402c332c946d1EdDcdbdC414a30",
+    "jars": [
+      { "jar": "0x3Ac3948D0072B1155F73818705A470782A8321AC", "releaser": "0xDe853d3125436a94DCabBdD2686a6a9F9a0a945f" },
+      { "jar": "0x9813b409359cACdaa2a8213417fDB88f509BB1a4", "releaser": "0xE9d14bac7e4f2a5010CA018576B9858Ca891CB3b" }
+    ]
+  },
+  "guard": "0xae5C87b271b0E8D97a9dE0dCb4bfEd2376D67678",
+  "firstGuardedRelease": "0x9d8ea2eebd2be316bab9719586977d6d6bb89f3f7995b85e33c7a9878acd0bba"
+}
