@@ -24,3 +24,6 @@
   JarDirectoryRegistrar (0xdca69b46…) holds ROLE_REGISTRAR on it, so jar names exist only for factory-made jars
   and only for their owners. jar1/jar2.jarrunners.eth resolve through the Universal Resolver to jar.releaser,
   jar.chains (11155111,296), jar.resource, jar.guard and jar.basket (with Uniswap price references).
+- 4 Dec 2026: searcher agents live. First autonomous wins: swift on Sepolia jar2 (40 LINK priced $338.56 by the
+  Uniswap Trading API vs 200 cost; tx 0xf105256b…), steady on Hedera jar2 (tx 0x14dda9f4…). Both found the jars
+  only through ENS. Personalities: swift 5% / steady 12% / greedy 30% margin (founder's choice, 4 Dec).

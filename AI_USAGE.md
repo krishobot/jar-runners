@@ -25,3 +25,4 @@ Updated as the build goes on.
 | `script/DeployDemo.s.sol`, `scripts/local-race.sh` | AI-generated, run and checked by the founder |
 | `agents/decide.ts`, `agents/decide.test.ts` | AI-generated; strategy values chosen by the founder |
 | `deployments/*.json`, `DECISIONS.md` | AI-assisted |
+| `agents/ens.ts`, `agents/price.ts`, `agents/runner.ts`, `agents/ens.test.ts` | AI-generated, run and checked by the founder |
