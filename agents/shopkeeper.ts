@@ -83,7 +83,10 @@ async function watch(j: JarRecord) {
   }
 
   // New releases since the last poll, timed by their blocks.
-  const events = await pub.getContractEvents({ address: j.releaser, abi: [released], eventName: "Released", fromBlock: tr.fromBlock + 1n, toBlock: head.number });
+  // No new block since the last poll (Sepolia blocks are 12 s, we poll every 5 s): nothing to read yet.
+  const events = head.number > tr.fromBlock
+    ? await pub.getContractEvents({ address: j.releaser, abi: [released], eventName: "Released", fromBlock: tr.fromBlock + 1n, toBlock: head.number })
+    : [];
   for (const e of events) {
     const t = await timeOf(e.blockNumber!);
     tr.previousRelease = tr.lastRelease ?? tr.anchor;
