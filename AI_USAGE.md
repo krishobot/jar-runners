@@ -28,3 +28,10 @@ Updated as the build goes on.
 | `agents/ens.ts`, `agents/price.ts`, `agents/runner.ts`, `agents/ens.test.ts` | AI-generated, run and checked by the founder |
 | `agents/reprice.ts`, `agents/reprice.test.ts`, `agents/shopkeeper.ts` | AI-generated; pricing policy values chosen by the founder |
 | `agents/reprice.ts` (target clear-time rule), `agents/shopkeeper.ts` (event-driven) | AI-generated from founder-approved research and values |
+| `scripts/ens-register.ts`, `scripts/ens-jars.ts` | AI-generated (steps follow ENS's ens-cli), run by the founder's session |
+| `package.json`, `package-lock.json`, `foundry.toml`, `.gitignore` | AI-assisted |
+
+## Planning artifacts
+
+The research and planning behind this project (idea selection, prize analysis, repricing policy) were produced with
+Claude Code research agents during the event. Their conclusions are summarised in `SPEC.md` and `DECISIONS.md`.
