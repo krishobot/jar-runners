@@ -1,0 +1,233 @@
+// Jar Runners live dashboard. Reads everything from public endpoints in the browser:
+// ENS (Sepolia) for the jar directory, Sepolia RPC logs, and the Hedera mirror node.
+import {
+  createPublicClient, http, parseAbi, parseAbiItem, decodeEventLog, formatUnits,
+} from "https://esm.sh/viem@2.57.17";
+import { sepolia, hederaTestnet } from "https://esm.sh/viem@2.57.17/chains";
+
+const SEPOLIA_RPC = "https://ethereum-sepolia-rpc.publicnode.com";
+const HEDERA_RPC = "https://testnet.hashio.io/api";
+const MIRROR = "https://testnet.mirrornode.hedera.com/api/v1";
+const UNIVERSAL_RESOLVER = "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe";
+const ETH_REGISTRAR_V2 = "0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3";
+const PARENT = "jarrunners.eth";
+const SEPOLIA_FROM = 12268900n; // just before the first deploy
+const RESOURCE_DECIMALS = 6;
+
+// Public addresses of the demo agents (testnet). Shown as names in the feed.
+const WHO = {
+  "0xa7f3a3e7421155e1cdf308e5eb6ef93d872f147b": "swift",
+  "0xaf4f3b8fee172cbafbb2711a4f354446930a6b14": "steady",
+  "0x5e503b12045dfdebe5b34297e2e51bed2013ec55": "greedy",
+  "0x7ea09e575abe281d343acd0ba109d04633b38660": "shopkeeper",
+};
+const who = (a) => WHO[(a || "").toLowerCase()] || (a ? a.slice(0, 6) + "…" + a.slice(-4) : "?");
+
+const CHAINS = {
+  11155111: { label: "Sepolia", client: createPublicClient({ chain: sepolia, transport: http(SEPOLIA_RPC) }), tx: (h) => `https://sepolia.etherscan.io/tx/${h}` },
+  296: { label: "Hedera", client: createPublicClient({ chain: hederaTestnet, transport: http(HEDERA_RPC) }), tx: (h) => `https://hashscan.io/testnet/transaction/${h}` },
+};
+const ens = CHAINS[11155111].client;
+
+const released = parseAbiItem("event Released(uint256 indexed nonce, address indexed recipient, address indexed resource, address resourceRecipient, uint256 threshold, uint256 fee, address feeRecipient, address[] assets)");
+const configSet = parseAbiItem("event ConfigSet(address indexed resource, address indexed resourceRecipient, uint256 threshold, uint256 maxReleaseLength)");
+const guarded = parseAbiItem("event GuardedReleased(address indexed searcher, address indexed releaser, uint256 nonce, uint256 cost)");
+const labelRegistered = parseAbiItem("event LabelRegistered(uint256 indexed tokenId, bytes32 indexed labelHash, string label, address owner, uint64 expiry, address indexed sender)");
+const relAbi = parseAbi(["function threshold() view returns (uint256)", "function nonce() view returns (uint256)"]);
+const erc20 = parseAbi(["function balanceOf(address) view returns (uint256)"]);
+const SEL = { "0x756688fe": "lost race (InvalidNonce)", "0xf5a8d998": "guard saved (BelowMinOut)" };
+
+const $ = (id) => document.getElementById(id);
+const usd = (v) => Number(formatUnits(v, RESOURCE_DECIMALS)).toLocaleString(undefined, { maximumFractionDigits: 2 });
+const hhmm = (ms) => new Date(ms).toISOString().slice(5, 19).replace("T", " ");
+
+// ---------- ENS directory ----------
+async function discoverJars() {
+  const ethRegistry = await ens.readContract({ address: ETH_REGISTRAR_V2, abi: parseAbi(["function ETH_REGISTRY() view returns (address)"]), functionName: "ETH_REGISTRY" });
+  const sub = await ens.readContract({ address: ethRegistry, abi: parseAbi(["function getSubregistry(string) view returns (address)"]), functionName: "getSubregistry", args: ["jarrunners"] });
+  const logs = await ens.getLogs({ address: sub, event: labelRegistered, fromBlock: SEPOLIA_FROM, toBlock: "latest" });
+  const labels = [...new Set(logs.map((l) => l.args.label))];
+  const keys = ["jar.address", "jar.releaser", "jar.chains", "jar.resource", "jar.guard", "jar.basket", "description"];
+  const jars = [];
+  for (const label of labels) {
+    const name = `${label}.${PARENT}`;
+    const rec = {};
+    for (const k of keys) rec[k] = await ens.getEnsText({ name, key: k, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
+    if (!rec["jar.releaser"]) continue;
+    jars.push({
+      name, label, rec, jar: rec["jar.address"], releaser: rec["jar.releaser"], guard: rec["jar.guard"],
+      chains: rec["jar.chains"].split(",").map((c) => Number(c.trim())), basket: JSON.parse(rec["jar.basket"]),
+    });
+  }
+  return { sub, jars };
+}
+
+function renderEns(sub, jars) {
+  $("ens").innerHTML = `<div><b>${PARENT}</b> <span class="muted">· subregistry ${sub.slice(0, 10)}…</span></div>` +
+    jars.map((j) => `<div class="node">↳ <b>${j.name}</b>${Object.entries(j.rec).filter(([k]) => k !== "description").map(([k, v]) =>
+      `<div class="rec">${k} = ${k === "jar.basket" ? JSON.parse(v).map((b) => b.symbol).join(", ") + " (priced as real tokens)" : v}</div>`).join("")}</div>`).join("") +
+    `<div class="note">Names exist only for jars the TJAR factory really deployed (checked on-chain by JarDirectoryRegistrar). Agents read every fact above by resolution; nothing is hard-coded.</div>`;
+}
+
+// ---------- events ----------
+async function sepoliaEvents(jars) {
+  const c = CHAINS[11155111].client;
+  const releasers = jars.map((j) => j.releaser);
+  const guard = jars[0]?.guard;
+  const [rel, cfg, grd] = await Promise.all([
+    c.getLogs({ address: releasers, event: released, fromBlock: SEPOLIA_FROM, toBlock: "latest" }),
+    c.getLogs({ address: releasers, event: configSet, fromBlock: SEPOLIA_FROM, toBlock: "latest" }),
+    guard ? c.getLogs({ address: guard, event: guarded, fromBlock: SEPOLIA_FROM, toBlock: "latest" }) : [],
+  ]);
+  const blocks = new Map();
+  const ts = async (bn) => { if (!blocks.has(bn)) blocks.set(bn, Number((await c.getBlock({ blockNumber: bn })).timestamp) * 1000); return blocks.get(bn); };
+  const out = [];
+  for (const l of cfg) out.push({ chain: 11155111, kind: "config", releaser: l.address, threshold: l.args.threshold, t: await ts(l.blockNumber), tx: l.transactionHash });
+  for (const l of rel) out.push({ chain: 11155111, kind: "release", releaser: l.address, threshold: l.args.threshold, t: await ts(l.blockNumber), tx: l.transactionHash });
+  for (const l of grd) out.push({ chain: 11155111, kind: "win", releaser: l.args.releaser, searcher: l.args.searcher, cost: l.args.cost, t: await ts(l.blockNumber), tx: l.transactionHash });
+  return out;
+}
+
+async function mirrorLogs(address) {
+  let url = `${MIRROR}/contracts/${address}/results/logs?order=asc&limit=100`;
+  const all = [];
+  for (let i = 0; url && i < 20; i++) {
+    const r = await fetch(url).then((x) => x.json());
+    all.push(...(r.logs || []));
+    url = r.links?.next ? `https://testnet.mirrornode.hedera.com${r.links.next}` : null;
+  }
+  return all;
+}
+
+async function hederaEvents(jars) {
+  const out = [];
+  const guard = jars[0]?.guard;
+  for (const j of jars) {
+    for (const l of await mirrorLogs(j.releaser)) {
+      try {
+        const d = decodeEventLog({ abi: [released, configSet], data: l.data, topics: l.topics });
+        out.push({ chain: 296, kind: d.eventName === "Released" ? "release" : "config", releaser: j.releaser, threshold: d.args.threshold, t: Number(l.timestamp) * 1000, tx: l.transaction_hash });
+      } catch { /* other events */ }
+    }
+  }
+  if (guard) {
+    for (const l of await mirrorLogs(guard)) {
+      try {
+        const d = decodeEventLog({ abi: [guarded], data: l.data, topics: l.topics });
+        out.push({ chain: 296, kind: "win", releaser: d.args.releaser, searcher: d.args.searcher, cost: d.args.cost, t: Number(l.timestamp) * 1000, tx: l.transaction_hash });
+      } catch { /* */ }
+    }
+    // Losing attempts: failed calls to the guard from the agents.
+    for (const addr of Object.keys(WHO)) {
+      const r = await fetch(`${MIRROR}/contracts/results?from=${addr}&order=desc&limit=100`).then((x) => x.json()).catch(() => ({}));
+      for (const res of r.results || []) {
+        if ((res.to || "").toLowerCase() !== guard.toLowerCase() || res.result === "SUCCESS") continue;
+        const sel = (res.error_message || "").slice(0, 10);
+        out.push({ chain: 296, kind: "lose", searcher: addr, reason: SEL[sel] || "reverted", t: Number(res.timestamp) * 1000, tx: res.hash });
+      }
+    }
+  }
+  return out;
+}
+
+// ---------- render ----------
+async function renderJars(jars) {
+  const cards = [];
+  for (const j of jars) for (const id of j.chains) {
+    const ch = CHAINS[id];
+    if (!ch) continue;
+    try {
+      const [th, nonce, ...bals] = await Promise.all([
+        ch.client.readContract({ address: j.releaser, abi: relAbi, functionName: "threshold" }),
+        ch.client.readContract({ address: j.releaser, abi: relAbi, functionName: "nonce" }),
+        ...j.basket.map((b) => ch.client.readContract({ address: b.token, abi: erc20, functionName: "balanceOf", args: [j.jar] })),
+      ]);
+      cards.push(`<div class="jar"><span class="chain">${ch.label}</span><div class="name">${j.name}</div>
+        <div class="kv"><span>price (threshold)</span><span class="big">${usd(th)}</span></div>
+        <div class="kv"><span>nonce</span><span>${nonce}</span></div>
+        ${j.basket.map((b, i) => `<div class="kv"><span>${b.symbol} in jar</span><span>${Number(formatUnits(bals[i], b.decimals)).toLocaleString(undefined, { maximumFractionDigits: 6 })}</span></div>`).join("")}
+      </div>`);
+    } catch (e) {
+      cards.push(`<div class="jar"><span class="chain">${ch.label}</span><div class="name">${j.name}</div><div class="muted">unavailable: ${String(e.shortMessage || e).slice(0, 80)}</div></div>`);
+    }
+  }
+  $("jars").innerHTML = cards.join("");
+}
+
+let chart;
+function renderChart(jars, events) {
+  const nameOf = (rel) => jars.find((j) => j.releaser.toLowerCase() === rel.toLowerCase())?.label || "jar";
+  const series = new Map();
+  for (const e of events.filter((e) => e.kind === "config").sort((a, b) => a.t - b.t)) {
+    const key = `${nameOf(e.releaser)} · ${CHAINS[e.chain].label}`;
+    if (!series.has(key)) series.set(key, []);
+    series.get(key).push({ x: e.t, y: Number(formatUnits(e.threshold, RESOURCE_DECIMALS)) });
+  }
+  const now = Date.now();
+  const colors = ["#b6f04a", "#60a5fa", "#fbbf24", "#f472b6"];
+  const datasets = [...series.entries()].map(([label, pts], i) => ({
+    label, data: [...pts, { x: now, y: pts[pts.length - 1].y }], stepped: true, borderColor: colors[i % 4], pointRadius: 3, borderWidth: 2,
+  }));
+  if (chart) chart.destroy();
+  chart = new Chart($("priceChart"), {
+    type: "line", data: { datasets },
+    options: {
+      animation: false, parsing: false,
+      scales: {
+        x: { type: "linear", ticks: { color: "#7d8b9a", callback: (v) => new Date(v).toISOString().slice(11, 16) }, grid: { color: "#1f2a37" } },
+        y: { ticks: { color: "#7d8b9a" }, grid: { color: "#1f2a37" } },
+      },
+      plugins: { legend: { labels: { color: "#d7e0ea" } } },
+    },
+  });
+}
+
+function renderFeed(jars, events) {
+  const nameOf = (rel) => jars.find((j) => j.releaser.toLowerCase() === (rel || "").toLowerCase())?.name || "";
+  const rows = [];
+  const cfgs = events.filter((e) => e.kind === "config").sort((a, b) => a.t - b.t);
+  const prev = new Map();
+  for (const e of cfgs) {
+    const k = e.chain + e.releaser;
+    const before = prev.get(k);
+    prev.set(k, e.threshold);
+    if (before === undefined || before === e.threshold) continue;
+    rows.push({ ...e, html: `<span class="tag ${e.threshold > before ? "t-raise" : "t-lower"}">${e.threshold > before ? "raise" : "cut"}</span> ${usd(before)} → ${usd(e.threshold)}`, whoName: "shopkeeper" });
+  }
+  const manual = (a) => (a || "").toLowerCase() === "0x7ea09e575abe281d343acd0ba109d04633b38660";
+  for (const e of events.filter((e) => e.kind === "win")) rows.push({ ...e, html: `<span class="tag t-win">won</span> paid ${usd(e.cost)}`, whoName: manual(e.searcher) ? "manual test" : who(e.searcher) });
+  for (const e of events.filter((e) => e.kind === "lose")) rows.push({ ...e, html: `<span class="tag ${/guard/.test(e.reason) ? "t-guard" : "t-lose"}">${e.reason}</span>`, whoName: who(e.searcher) });
+  rows.sort((a, b) => b.t - a.t);
+  $("feed").querySelector("tbody").innerHTML = rows.slice(0, 200).map((r) =>
+    `<tr><td>${hhmm(r.t)}</td><td>${CHAINS[r.chain].label}</td><td>${nameOf(r.releaser) || "—"}</td><td class="wrap">${r.html}</td><td>${r.whoName}</td><td><a href="${CHAINS[r.chain].tx(r.tx)}" target="_blank" rel="noopener">${r.tx.slice(0, 10)}…</a></td></tr>`).join("");
+
+  const board = new Map();
+  for (const e of events.filter((e) => e.kind === "win" && !manual(e.searcher))) {
+    const n = who(e.searcher);
+    const b = board.get(n) || { wins: 0, chains: new Set() };
+    b.wins++; b.chains.add(CHAINS[e.chain].label); board.set(n, b);
+  }
+  $("board").querySelector("tbody").innerHTML = [...board.entries()].sort((a, b) => b[1].wins - a[1].wins)
+    .map(([n, b]) => `<tr><td>${n}.runners.jarrunners.eth</td><td>${b.wins}</td><td>${[...b.chains].join(", ")}</td></tr>`).join("");
+  const counts = { win: 0, lose: 0, reprice: rows.filter((r) => r.kind === "config").length };
+  for (const e of events) if (e.kind in counts) counts[e.kind]++;
+  return counts;
+}
+
+async function refresh() {
+  try {
+    const { sub, jars } = await discoverJars();
+    renderEns(sub, jars);
+    const [s, h] = await Promise.all([sepoliaEvents(jars).catch(() => []), hederaEvents(jars).catch(() => [])]);
+    const events = [...s, ...h];
+    await renderJars(jars);
+    renderChart(jars, events);
+    const c = renderFeed(jars, events);
+    $("status").innerHTML = `<span>jars via ENS <b>${jars.length}</b></span><span>wins <b>${c.win}</b></span><span>races lost / guard saves (Hedera) <b>${c.lose}</b></span><span>reprices <b>${c.reprice}</b></span><span>updated <b>${new Date().toISOString().slice(11, 19)} UTC</b></span>`;
+  } catch (e) {
+    $("status").textContent = "error: " + (e.shortMessage || e.message || e);
+  }
+}
+
+refresh();
+setInterval(refresh, 30_000);

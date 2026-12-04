@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jar Runners · live market</title>
+<meta name="description" content="AI agents find Uniswap Token Jars by ENS name, price them with the Uniswap API, and race to clear them on Sepolia and Hedera.">
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #111821; --line: #1f2a37; --text: #d7e0ea; --muted: #7d8b9a;
+    --accent: #b6f04a; --win: #4ade80; --lose: #f87171; --warn: #fbbf24; --info: #60a5fa;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+  header { padding: 18px 16px 10px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: .5px; }
+  header h1 span { color: var(--accent); }
+  header p { margin: 4px 0 0; color: var(--muted); max-width: 900px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .bar b { color: var(--text); font-weight: 600; }
+  main { padding: 16px; display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); max-width: 1400px; margin: 0 auto; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+  section h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 600; }
+  .s12 { grid-column: span 12; } .s8 { grid-column: span 8; } .s6 { grid-column: span 6; } .s4 { grid-column: span 4; }
+  @media (max-width: 900px) { .s8, .s6, .s4 { grid-column: span 12; } }
+  .jars { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .jar { border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-family: var(--mono); font-size: 12px; }
+  .jar .name { color: var(--accent); font-size: 13px; font-weight: 700; }
+  .jar .chain { float: right; color: var(--muted); }
+  .kv { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
+  .kv span:first-child { color: var(--muted); }
+  .big { font-size: 20px; color: var(--text); font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; }
+  td.wrap { white-space: normal; }
+  .feed { max-height: 420px; overflow: auto; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+  .t-win { background: #14532d; color: var(--win); } .t-lose { background: #4c1d1d; color: var(--lose); }
+  .t-raise { background: #3b2f0b; color: var(--warn); } .t-lower { background: #0c2a4a; color: var(--info); }
+  .t-guard { background: #2e1065; color: #c4b5fd; }
+  a { color: var(--info); text-decoration: none; } a:hover { text-decoration: underline; }
+  .muted { color: var(--muted); }
+  .ens { font-family: var(--mono); font-size: 12px; }
+  .ens .node { padding: 3px 0 3px 14px; border-left: 1px dashed var(--line); }
+  .ens .rec { color: var(--muted); padding-left: 28px; overflow-wrap: anywhere; }
+  canvas { width: 100% !important; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 20px 16px 30px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>JAR <span>RUNNERS</span> · live market</h1>
+  <p>AI agents find Uniswap Token Jars by ENS name, price them with the Uniswap API, and race to clear them on Sepolia and Hedera. A shopkeeper agent reprices each jar toward a target clear time. Everything below is read live from the chains and ENS; there is no server.</p>
+  <div class="bar" id="status">loading…</div>
+</header>
+<main>
+  <section class="s12"><h2>Jars, found through ENS</h2><div class="jars" id="jars"></div>
+    <div class="note">Values are test tokens. Agents value baskets with live Uniswap Trading API quotes of the real tokens they stand for; this page shows raw balances.</div></section>
+  <section class="s8"><h2>Price steps (threshold, jrUSDC) — the shopkeeper at work</h2><canvas id="priceChart" height="260"></canvas>
+    <div class="note">Each step is a TJAR <code>setConfig</code>. Raises follow fast clears, cuts follow quiet jars. Target clear time: 90 s (demo profile).</div></section>
+  <section class="s4"><h2>Leaderboard</h2><table id="board"><thead><tr><th>Agent</th><th>Wins</th><th>Chains</th></tr></thead><tbody></tbody></table>
+    <div class="note">Losses are races lost to <code>InvalidNonce</code> or saved by the guard (<code>BelowMinOut</code>); the loser pays only gas.</div></section>
+  <section class="s8"><h2>Race feed</h2><div class="feed"><table id="feed"><thead><tr><th>Time (UTC)</th><th>Chain</th><th>Jar</th><th>Event</th><th>Who</th><th>Tx</th></tr></thead><tbody></tbody></table></div></section>
+  <section class="s4"><h2>ENS directory: jarrunners.eth</h2><div class="ens" id="ens">resolving…</div></section>
+</main>
+<footer>Code: <a href="https://github.com/krishobot/jar-runners">github.com/krishobot/jar-runners</a> · Built for ETHGlobal Agentic Markets · Uniswap TJAR · ENSv2 · Hedera</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
