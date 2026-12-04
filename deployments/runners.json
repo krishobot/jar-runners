@@ -1,0 +1,10 @@
+{
+  "note": "Public addresses of the three demo searcher agents (testnet only). Names will move to ENS records under runners.jarrunners.eth.",
+  "runners": {
+    "0xA7f3A3E7421155e1cdF308e5EB6ef93d872F147B": { "name": "swift", "marginBps": 500 },
+    "0xaf4f3B8fEE172cbAfbb2711A4F354446930a6b14": { "name": "steady", "marginBps": 1200 },
+    "0x5E503b12045DfdEbe5b34297E2E51BED2013Ec55": { "name": "greedy", "marginBps": 3000 }
+  },
+  "shopkeeper": "0x7ea09E575aBE281D343Acd0ba109d04633B38660",
+  "sepoliaFromBlock": 12268996
+}
