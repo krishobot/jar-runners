@@ -1,0 +1,3 @@
+[submodule "lib/tjar"]
+	path = lib/tjar
+	url = https://github.com/Uniswap/tjar
