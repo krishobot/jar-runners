@@ -7,6 +7,7 @@ is listed below as founder-written, AI-assisted or AI-generated, and the spec an
 |---|---|
 | `src/GuardedRelease.sol` | AI-generated, reviewed by the founder |
 | `src/IJarReleaser.sol` | AI-generated |
+| `src/JarDirectoryRegistrar.sol`, `test/JarDirectoryRegistrar.t.sol` | AI-generated, reviewed by the founder |
 | `test/GuardedRelease.t.sol` | AI-assisted (spec agreed with the founder) |
 | `README.md`, `SPEC.md`, `foundry.toml` | AI-assisted |
 
