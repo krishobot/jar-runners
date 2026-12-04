@@ -27,3 +27,6 @@
 - 4 Dec 2026: searcher agents live. First autonomous wins: swift on Sepolia jar2 (40 LINK priced $338.56 by the
   Uniswap Trading API vs 200 cost; tx 0xf105256b…), steady on Hedera jar2 (tx 0x14dda9f4…). Both found the jars
   only through ENS. Personalities: swift 5% / steady 12% / greedy 30% margin (founder's choice, 4 Dec).
+- 4 Dec 2026: shopkeeper agent. Rule: a jar emptied within 120 s of the previous release gets +15%; a jar untouched
+  for 600 s gets -10%; floor 20 jrUSDC, ceiling 2,000 jrUSDC. Each change is TJAR setConfig, which bumps the nonce.
+  With DRIP=1 it also pays demo app fees into the jars (0.0005 jrWBTC + 3 jrUNI into jar1, 6 jrLINK into jar2).
