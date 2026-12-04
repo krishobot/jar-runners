@@ -20,3 +20,7 @@
   test USDC), owned by the deployer, with its own ENSv2 OwnedResolver 0x14192A884b5bd366d9387008bf559Ce4A2B6041a.
   The Universal Resolver finds it. Register tx 0x6c5abc82…. ens-cli's preview build was not run (unreleased package);
   scripts/ens-register.ts repeats its steps with viem.
+- 4 Dec 2026: ENS jar directory live on Sepolia. jarrunners.eth has a UserRegistry subregistry (0x0cD10886…);
+  JarDirectoryRegistrar (0xdca69b46…) holds ROLE_REGISTRAR on it, so jar names exist only for factory-made jars
+  and only for their owners. jar1/jar2.jarrunners.eth resolve through the Universal Resolver to jar.releaser,
+  jar.chains (11155111,296), jar.resource, jar.guard and jar.basket (with Uniswap price references).
