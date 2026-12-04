@@ -26,3 +26,4 @@ Updated as the build goes on.
 | `agents/decide.ts`, `agents/decide.test.ts` | AI-generated; strategy values chosen by the founder |
 | `deployments/*.json`, `DECISIONS.md` | AI-assisted |
 | `agents/ens.ts`, `agents/price.ts`, `agents/runner.ts`, `agents/ens.test.ts` | AI-generated, run and checked by the founder |
+| `agents/reprice.ts`, `agents/reprice.test.ts`, `agents/shopkeeper.ts` | AI-generated; pricing policy values chosen by the founder |
