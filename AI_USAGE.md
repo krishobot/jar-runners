@@ -5,7 +5,7 @@ is listed below as founder-written, AI-assisted or AI-generated, and the spec an
 
 | File | Status |
 |---|---|
-| `src/GuardedRelease.sol` | Founder-written (stub and tests prepared with AI) |
+| `src/GuardedRelease.sol` | AI-generated, reviewed by the founder |
 | `src/IJarReleaser.sol` | AI-generated |
 | `test/GuardedRelease.t.sol` | AI-assisted (spec agreed with the founder) |
 | `README.md`, `SPEC.md`, `foundry.toml` | AI-assisted |
