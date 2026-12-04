@@ -16,3 +16,7 @@
   Searchers value a jar with live Trading API quotes for the reference tokens into USDC. This works for both the
   Sepolia and the Hedera jars, since the Trading API has no Hedera route. The mapping will live in ENS records,
   not in code.
+- 4 Dec 2026 (Gate 4): jarrunners.eth registered on Sepolia ENSv2 (registrar 0xf633e7fc…, paid in ENS's open-mint
+  test USDC), owned by the deployer, with its own ENSv2 OwnedResolver 0x14192A884b5bd366d9387008bf559Ce4A2B6041a.
+  The Universal Resolver finds it. Register tx 0x6c5abc82…. ens-cli's preview build was not run (unreleased package);
+  scripts/ens-register.ts repeats its steps with viem.

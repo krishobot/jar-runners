@@ -5,5 +5,8 @@
   "scripts": {
     "test:agents": "node --test agents/*.test.ts",
     "searcher": "node agents/run-searcher.ts"
+  },
+  "dependencies": {
+    "viem": "2.57.17"
   }
 }
