@@ -9,3 +9,10 @@
 - 4 Dec 2026 (Gate 1): the same deploy on Ethereum Sepolia gives identical addresses (same deployer, same nonces).
   First guarded release tx 0x9d8ea2ee…; a late release at nonce 0 reverts with InvalidNonce. Addresses in
   deployments/sepolia.json.
+- 4 Dec 2026 (Gate 3): the Uniswap Trading API key works. /quote returns CLASSIC routes on mainnet (0.01 WETH ->
+  15.73 USDC) and on Sepolia (chain 11155111). Notes: `routingPreference: CLASSIC` is rejected (use `protocols`
+  or BEST_PRICE/FASTEST); every call sends `x-agent-info` with decision_origin "autonomous".
+- Pricing plan: each demo basket token maps to a real reference token (jrWBTC -> WBTC, jrUNI -> UNI, jrLINK -> LINK).
+  Searchers value a jar with live Trading API quotes for the reference tokens into USDC. This works for both the
+  Sepolia and the Hedera jars, since the Trading API has no Hedera route. The mapping will live in ENS records,
+  not in code.
