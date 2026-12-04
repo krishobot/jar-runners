@@ -3,8 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "forge test && node --test agents/*.test.ts",
     "test:agents": "node --test agents/*.test.ts",
-    "searcher": "node agents/run-searcher.ts"
+    "searcher": "node --env-file=.env agents/runner.ts",
+    "shopkeeper": "node --env-file=.env agents/shopkeeper.ts",
+    "race:local": "bash scripts/local-race.sh"
   },
   "dependencies": {
     "viem": "2.57.17"
