@@ -59,3 +59,10 @@
     - ±5% steps with a 7-day median and a 24 h quiet rule gave the lowest p95 and worst wait;
     - 28-day windows lagged (worst wait 32 h).
   - PROD profile changed: ±12.5% to ±5%, quiet rule 12 h to 24 h.
+- 5 Dec 2026: agents get ENS identities, a learner and books (after a second outside review).
+  - Names: <agent>.runners.jarrunners.eth live in their own UserRegistry. Each name is owned by the agent's address and
+    resolves on coin types 60 and 2147483944 (Hedera). We chose agent-owned names over deployer-owned ones so that the
+    name proves the key; records are still written by the operator through its OwnedResolver.
+  - Learner: a bounded, explainable margin rule (agents/adapt.ts) instead of an opaque model; every change is logged
+    with its reason.
+  - The diary now covers both chains. The HCS submit key is immutable, so the learner signs with the operator key.

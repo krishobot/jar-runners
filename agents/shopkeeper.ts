@@ -10,6 +10,7 @@ import { discoverJars, type JarRecord } from "./ens.ts";
 import { cachedQuoter, uniswapQuoter } from "./price.ts";
 import { DEMO, PROD, reprice, type JarHistory } from "./reprice.ts";
 import { openDiary, type Diary } from "./hcs.ts";
+import { checkIdentity, readIdentity } from "./identity.ts";
 
 const POLICY = process.env.PROFILE === "prod" ? PROD : DEMO;
 const DRIP: Record<string, bigint> = { WBTC: 50_000n, UNI: 3n * 10n ** 18n, LINK: 6n * 10n ** 18n };
@@ -44,7 +45,7 @@ const wallet = createWalletClient({ chain: target.chain, transport: http(target.
 const legacy = target.legacy ? { type: "legacy" as const } : {};
 const quote = cachedQuoter(uniswapQuoter(process.env.UNISWAP_API_KEY!, account.address), 60_000);
 const log = (e: Record<string, unknown>) =>
-  console.log(JSON.stringify({ t: new Date().toISOString(), agent: "shopkeeper.jarrunners.eth", chain: target.chain.id, ...e }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+  console.log(JSON.stringify({ t: new Date().toISOString(), agent: "shop.runners.jarrunners.eth", chain: target.chain.id, ...e }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
 
 let diary: Diary | undefined;
 const lastPrice = new Map<string, bigint>();
@@ -140,12 +141,14 @@ async function dripRound(jars: JarRecord[]) {
 async function main() {
   const jars = (await discoverJars(ens, "jarrunners.eth", BigInt(process.env.ENS_FROM_BLOCK ?? "0"))).filter((j) => j.chains.includes(target.chain.id));
   log({ event: "start", owner: account.address, profile: process.env.PROFILE ?? "demo", policy: POLICY, jars: jars.map((j) => j.name), drip: !!process.env.DRIP });
+  const identity = await readIdentity(ens, "shop", account.address).then(checkIdentity).catch((e) => ({ ok: false as const, reason: String(e).slice(0, 160) }));
+  log({ event: identity.ok ? "identity-verified" : "identity-mismatch", name: "shop.runners.jarrunners.eth", ...(identity.ok ? {} : { reason: identity.reason }) });
   if (target.chain.id === 296 && process.env.HCS_TOPIC_ID) {
-    diary = await openDiary({ evmAddress: account.address, key: process.env.DEPLOYER_KEY!, topicId: process.env.HCS_TOPIC_ID, agent: "shopkeeper.jarrunners.eth", log }).catch((e) => {
+    diary = await openDiary({ evmAddress: account.address, key: process.env.DEPLOYER_KEY!, topicId: process.env.HCS_TOPIC_ID, agent: "shop.runners.jarrunners.eth", log }).catch((e) => {
       log({ event: "diary-off", error: String(e).slice(0, 160) });
       return undefined;
     });
-    diary?.write({ event: "start", profile: process.env.PROFILE ?? "demo", targetSeconds: POLICY.targetSeconds, jars: jars.map((j) => j.name) });
+    diary?.write({ event: "start", identity: identity.ok ? "shop.runners.jarrunners.eth verified" : identity.reason, profile: process.env.PROFILE ?? "demo", targetSeconds: POLICY.targetSeconds, jars: jars.map((j) => j.name) });
     setInterval(() => diary?.write({ event: "heartbeat", prices: Object.fromEntries(lastPrice) }), 5 * 60_000);
   }
 
