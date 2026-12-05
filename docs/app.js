@@ -54,13 +54,15 @@ async function discoverJars() {
   const logs = await ens.getLogs({ address: sub, event: labelRegistered, fromBlock: SEPOLIA_FROM, toBlock: "latest" });
   const labels = [...new Set(logs.map((l) => l.args.label))];
   const keys = ["jar.address", "jar.releaser", "jar.chains", "jar.resource", "jar.guard", "jar.guard.11155111", "jar.guard.296", "jar.basket", "description"];
-  const jars = [];
-  for (const label of labels) {
+  const text = (name, key) => ens.getEnsText({ name, key, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
+  const found = await Promise.all(labels.map(async (label) => {
     const name = `${label}.${PARENT}`;
-    const rec = { "jar.address": await ens.getEnsText({ name, key: "jar.address", universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null) };
-    if (!rec["jar.address"]) continue; // not a jar (e.g. runners.jarrunners.eth, the agents)
-    for (const k of keys.slice(1)) rec[k] = await ens.getEnsText({ name, key: k, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
-    if (!rec["jar.releaser"]) continue;
+    const vals = await Promise.all(keys.map((k) => text(name, k)));
+    return { label, name, rec: Object.fromEntries(keys.map((k, i) => [k, vals[i]])) };
+  }));
+  const jars = [];
+  for (const { label, name, rec } of found) {
+    if (!rec["jar.address"] || !rec["jar.releaser"]) continue; // not a jar (e.g. runners.jarrunners.eth, the agents)
     jars.push({
       name, label, rec, jar: rec["jar.address"], releaser: rec["jar.releaser"], guard: rec["jar.guard"],
       chains: rec["jar.chains"].split(",").map((c) => Number(c.trim())), basket: JSON.parse(rec["jar.basket"]),
@@ -88,11 +90,16 @@ async function sepoliaEvents(jars) {
     c.getLogs({ address: guards, event: guarded, fromBlock: SEPOLIA_FROM, toBlock: "latest" }),
   ]);
   const blocks = new Map();
-  const ts = async (bn) => { if (!blocks.has(bn)) blocks.set(bn, Number((await c.getBlock({ blockNumber: bn })).timestamp) * 1000); return blocks.get(bn); };
+  // Logs carry blockTimestamp on this RPC; only fall back to fetching the block when one does not.
+  const ts = async (bn, l) => {
+    if (l && l.blockTimestamp != null) return Number(BigInt(l.blockTimestamp)) * 1000;
+    if (!blocks.has(bn)) blocks.set(bn, Number((await c.getBlock({ blockNumber: bn })).timestamp) * 1000);
+    return blocks.get(bn);
+  };
   const out = [];
-  for (const l of cfg) out.push({ chain: 11155111, kind: "config", releaser: l.address, threshold: l.args.threshold, t: await ts(l.blockNumber), tx: l.transactionHash });
-  for (const l of rel) out.push({ chain: 11155111, kind: "release", releaser: l.address, threshold: l.args.threshold, t: await ts(l.blockNumber), tx: l.transactionHash });
-  for (const l of grd) out.push({ chain: 11155111, kind: "win", releaser: l.args.releaser, searcher: l.args.searcher, cost: l.args.cost, t: await ts(l.blockNumber), tx: l.transactionHash });
+  for (const l of cfg) out.push({ chain: 11155111, kind: "config", releaser: l.address, threshold: l.args.threshold, t: await ts(l.blockNumber, l), tx: l.transactionHash });
+  for (const l of rel) out.push({ chain: 11155111, kind: "release", releaser: l.address, threshold: l.args.threshold, t: await ts(l.blockNumber, l), tx: l.transactionHash });
+  for (const l of grd) out.push({ chain: 11155111, kind: "win", releaser: l.args.releaser, searcher: l.args.searcher, cost: l.args.cost, t: await ts(l.blockNumber, l), tx: l.transactionHash });
   return out;
 }
 
@@ -100,7 +107,7 @@ async function mirrorLogs(address) {
   let url = `${MIRROR}/contracts/${address}/results/logs?order=asc&limit=100`;
   const all = [];
   for (let i = 0; url && i < 20; i++) {
-    const r = await fetch(url).then((x) => x.json());
+    const r = await fetch(url, { signal: AbortSignal.timeout(10_000) }).then((x) => x.json()).catch(() => ({}));
     all.push(...(r.logs || []));
     url = r.links?.next ? `https://testnet.mirrornode.hedera.com${r.links.next}` : null;
   }
@@ -110,29 +117,32 @@ async function mirrorLogs(address) {
 async function hederaEvents(jars) {
   const out = [];
   const guards = guardsFor(jars, 296);
-  for (const j of jars) {
-    for (const l of await mirrorLogs(j.releaser)) {
+  const [relLogs, guardLogs, attempts] = await Promise.all([
+    Promise.all(jars.map((j) => mirrorLogs(j.releaser).then((logs) => ({ j, logs })))),
+    Promise.all(guards.map((g) => mirrorLogs(g))),
+    Promise.all(Object.keys(WHO).map((addr) => fetch(`${MIRROR}/contracts/results?from=${addr}&order=desc&limit=100`, { signal: AbortSignal.timeout(10_000) })
+      .then((x) => x.json()).then((r) => ({ addr, results: r.results || [] })).catch(() => ({ addr, results: [] })))),
+  ]);
+  for (const { j, logs } of relLogs) {
+    for (const l of logs) {
       try {
         const d = decodeEventLog({ abi: [released, configSet], data: l.data, topics: l.topics });
         out.push({ chain: 296, kind: d.eventName === "Released" ? "release" : "config", releaser: j.releaser, threshold: d.args.threshold, t: Number(l.timestamp) * 1000, tx: l.transaction_hash });
       } catch { /* other events */ }
     }
   }
-  for (const guard of guards) {
-    for (const l of await mirrorLogs(guard)) {
-      try {
-        const d = decodeEventLog({ abi: [guarded], data: l.data, topics: l.topics });
-        out.push({ chain: 296, kind: "win", releaser: d.args.releaser, searcher: d.args.searcher, cost: d.args.cost, t: Number(l.timestamp) * 1000, tx: l.transaction_hash });
-      } catch { /* */ }
-    }
-    // Losing attempts: failed calls to the guard from the agents.
-    for (const addr of Object.keys(WHO)) {
-      const r = await fetch(`${MIRROR}/contracts/results?from=${addr}&order=desc&limit=100`).then((x) => x.json()).catch(() => ({}));
-      for (const res of r.results || []) {
-        if (!guards.includes((res.to || "").toLowerCase()) || res.result === "SUCCESS") continue;
-        const sel = (res.error_message || "").slice(0, 10);
-        out.push({ chain: 296, kind: "lose", searcher: addr, reason: SEL[sel] || "reverted", t: Number(res.timestamp) * 1000, tx: res.hash });
-      }
+  for (const l of guardLogs.flat()) {
+    try {
+      const d = decodeEventLog({ abi: [guarded], data: l.data, topics: l.topics });
+      out.push({ chain: 296, kind: "win", releaser: d.args.releaser, searcher: d.args.searcher, cost: d.args.cost, t: Number(l.timestamp) * 1000, tx: l.transaction_hash });
+    } catch { /* */ }
+  }
+  // Losing attempts: failed calls to a guard from one of the agents.
+  for (const { addr, results } of attempts) {
+    for (const res of results) {
+      if (!guards.includes((res.to || "").toLowerCase()) || res.result === "SUCCESS") continue;
+      const sel = (res.error_message || "").slice(0, 10);
+      out.push({ chain: 296, kind: "lose", searcher: addr, reason: SEL[sel] || "reverted", t: Number(res.timestamp) * 1000, tx: res.hash });
     }
   }
   return out;
@@ -140,25 +150,24 @@ async function hederaEvents(jars) {
 
 // ---------- render ----------
 async function renderJars(jars) {
-  const cards = [];
-  for (const j of jars) for (const id of j.chains) {
+  const pairs = jars.flatMap((j) => j.chains.filter((id) => CHAINS[id]).map((id) => [j, id]));
+  const cards = await Promise.all(pairs.map(async ([j, id]) => {
     const ch = CHAINS[id];
-    if (!ch) continue;
     try {
       const [th, nonce, ...bals] = await Promise.all([
         ch.client.readContract({ address: j.releaser, abi: relAbi, functionName: "threshold" }),
         ch.client.readContract({ address: j.releaser, abi: relAbi, functionName: "nonce" }),
         ...j.basket.map((b) => ch.client.readContract({ address: b.token, abi: erc20, functionName: "balanceOf", args: [j.jar] })),
       ]);
-      cards.push(`<div class="jar"><span class="chain">${ch.label}</span><div class="name">${j.name}</div>
+      return (`<div class="jar"><span class="chain">${ch.label}</span><div class="name">${j.name}</div>
         <div class="kv"><span>price (threshold)</span><span class="big">${usd(th)}</span></div>
         <div class="kv"><span>nonce</span><span>${nonce}</span></div>
         ${j.basket.map((b, i) => `<div class="kv"><span>${b.symbol} in jar</span><span>${Number(formatUnits(bals[i], b.decimals)).toLocaleString(undefined, { maximumFractionDigits: 6 })}</span></div>`).join("")}
       </div>`);
     } catch (e) {
-      cards.push(`<div class="jar"><span class="chain">${ch.label}</span><div class="name">${j.name}</div><div class="muted">unavailable: ${String(e.shortMessage || e).slice(0, 80)}</div></div>`);
+      return `<div class="jar"><span class="chain">${ch.label}</span><div class="name">${j.name}</div><div class="muted">unavailable: ${String(e.shortMessage || e).slice(0, 80)}</div></div>`;
     }
-  }
+  }));
   $("jars").innerHTML = cards.join("");
 }
 
@@ -265,7 +274,8 @@ function renderBooks(ids, msgs) {
     const k = `${(m.agent || "").split(".")[0]}|${m.chain || 296}`;
     if (!latest.has(k)) latest.set(k, m);
   }
-  const gas = (v, chain) => chain === 296 ? `${(Number(v) / 1e18).toFixed(3)} HBAR` : `$${usd(BigInt(v))}`;
+  // Sepolia gas is often under a cent at today's gas price; say so rather than print $0.
+  const gas = (v, chain, n) => chain === 296 ? `${(Number(v) / 1e18).toFixed(3)} HBAR` : (BigInt(v) < 10_000n && n > 0 ? "<$0.01" : `$${usd(BigInt(v))}`);
   const rows = [];
   for (const a of AGENTS.filter((x) => x !== "shop")) {
     const id = ids[a];
@@ -278,7 +288,7 @@ function renderBooks(ids, msgs) {
         <td>${first ? (id.ok ? `<span class="tag t-win">verified</span> <span class="muted">${id.eth.slice(0, 6)}…${id.eth.slice(-4)}</span>` : `<span class="tag t-lose">unverified</span>`) : ""}</td>
         <td>${CHAINS[chain].label}</td><td>${h ? (h.marginBps / 100).toFixed(1) + "%" : "–"}${a === "learner" ? ' <span class="muted">(adaptive)</span>' : ""}</td>
         <td>${l ? l.wins : "–"}</td><td>${l ? "$" + usd(BigInt(l.spent)) : "–"}</td><td>${l ? "$" + usd(BigInt(l.paperValue)) : "–"}</td>
-        <td>${l ? gas(chain === 296 ? l.gasNative : l.gasValue, chain) : "–"}</td>
+        <td>${l ? gas(chain === 296 ? l.gasNative : l.gasValue, chain, l.wins + l.failed) : "–"}</td>
         <td>${net === null ? "–" : `<span class="${net >= 0n ? "t-pos" : "t-neg"}">${net >= 0n ? "+" : "−"}$${usd(net >= 0n ? net : -net)}</span>`}</td>
         <td>${l ? `${l.lostRaces} / ${l.guardSaved}` : "–"}</td></tr>`);
     }
@@ -347,19 +357,21 @@ async function refresh() {
   try {
     const { sub, jars } = await discoverJars();
     renderEns(sub, jars);
+    // Every panel renders as soon as its own data arrives.
+    const jarsDone = renderJars(jars).catch(() => {});
+    const booksDone = Promise.all([renderDiary().catch(() => []), agentIdentities(sub).catch(() => null)])
+      .then(([msgs, ids]) => { if (ids) renderBooks(ids, msgs); });
     const [s, h] = await Promise.all([sepoliaEvents(jars).catch(() => []), hederaEvents(jars).catch(() => [])]);
     const events = [...s, ...h];
-    await renderJars(jars);
     renderChart(jars, events);
     const c = renderFeed(jars, events);
-    const [msgs, ids] = await Promise.all([renderDiary().catch(() => []), agentIdentities(sub).catch(() => null)]);
-    if (ids) renderBooks(ids, msgs);
     $("status").innerHTML = `<span>jars via ENS <b>${jars.length}</b></span><span>wins <b>${c.win}</b></span><span>races lost / guard saves (Hedera) <b>${c.lose}</b></span><span>reprices <b>${c.reprice}</b></span><span>updated <b>${new Date().toISOString().slice(11, 19)} UTC</b></span>`;
+    await Promise.all([jarsDone, booksDone]);
   } catch (e) {
     $("status").textContent = "error: " + (e.shortMessage || e.message || e);
   }
 }
 
 renderBench().catch((e) => { $("benchNote").textContent = "benchmark unavailable: " + e.message; });
-refresh();
-setInterval(refresh, 30_000);
+// One refresh at a time: the next starts 30 s after the last one finished.
+(async function loop() { for (;;) { await refresh(); await new Promise((r) => setTimeout(r, 30_000)); } })();
