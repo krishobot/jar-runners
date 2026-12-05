@@ -239,6 +239,35 @@ async function renderDiary() {
   $("diary").querySelector("tbody").innerHTML = rows.join("") || `<tr><td colspan="4" class="muted">no entries yet</td></tr>`;
 }
 
+let benchChart;
+async function renderBench() {
+  const d = await (await fetch("bench.json", { cache: "no-store" })).json();
+  const row = (label, a, b, fmt = (v) => v) => `<tr><td>${label}</td><td>${fmt(a)}</td><td><b>${fmt(b)}</b></td></tr>`;
+  const n = (v) => Number(v).toLocaleString("en-US"), hrs = (v) => `${v} h`;
+  $("bench").querySelector("tbody").innerHTML = [
+    row("Typical wait between clears", d.A.medianHours, d.B.medianHours, hrs),
+    row("Bad-day wait (95th pct)", d.A.p95Hours, d.B.p95Hours, hrs),
+    row("Worst wait", d.A.maxHours, d.B.maxHours, hrs),
+    row("Fee value idle in the jar (avg UNI)", d.A.avgFeesWaitingInJarUNI, d.B.avgFeesWaitingInJarUNI, n),
+    row("Protocol revenue (UNI)", d.A.protocolRevenueUNI, d.B.protocolRevenueUNI, n),
+    row("Clears", d.A.releases, d.B.releases, n),
+    row("Price changes", 0, d.B.priceChanges, n),
+  ].join("");
+  const a = d.assumptions;
+  $("benchNote").textContent = `${d.real.releases.toLocaleString("en-US")} real releases of Uniswap's mainnet Firepit (${a.fromDate.slice(0, 10)} to ${a.toDate.slice(0, 10)}), all at a fixed 4,000 UNI. We rebuild the fee inflow from them and run both prices through the same simulator: searchers clear at ${a.searcherMargin * 100}% margin; Jar Runners targets ${a.targetHours} h, decides once a day on the 7-day median, steps at most ${a.dailyStepCap * 100}%. Script: bench/replay.ts.`;
+  const months = Object.keys(d.chart.months).slice(1, -1); // drop the partial first and last months
+  if (benchChart) benchChart.destroy();
+  benchChart = new Chart($("benchChart"), {
+    type: "line",
+    data: { labels: months, datasets: [
+      { label: "Fixed price: median hours between clears", data: months.map((m) => d.chart.fixedMonths[m]), borderColor: "#7d8b9a", borderWidth: 2 },
+      { label: "Jar Runners (simulated)", data: months.map((m) => d.chart.adaptiveMonths[m]), borderColor: "#b6f04a", borderWidth: 2 },
+      { label: `Target ${d.chart.targetHours} h`, data: months.map(() => d.chart.targetHours), borderColor: "#fbbf24", borderDash: [6, 4], borderWidth: 1, pointRadius: 0 },
+    ] },
+    options: { animation: false, scales: { x: { ticks: { color: "#7d8b9a" }, grid: { color: "#1f2a37" } }, y: { min: 0, ticks: { color: "#7d8b9a" }, grid: { color: "#1f2a37" } } }, plugins: { legend: { labels: { color: "#d7e0ea" } } } },
+  });
+}
+
 async function refresh() {
   try {
     const { sub, jars } = await discoverJars();
@@ -255,5 +284,6 @@ async function refresh() {
   }
 }
 
+renderBench().catch((e) => { $("benchNote").textContent = "benchmark unavailable: " + e.message; });
 refresh();
 setInterval(refresh, 30_000);

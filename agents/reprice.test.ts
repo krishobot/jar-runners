@@ -58,9 +58,9 @@ test("floor and ceiling hold", () => {
   assert.equal(high.action !== "keep" && high.price, 400n * U);
 });
 
-test("production profile: Firepit's 5.23 h median against 4 h gives one -12.5% step", () => {
+test("production profile: Firepit's 5.23 h median against 4 h gives one -5% step", () => {
   const paid = 4_000n * 10n ** 18n;
   const r = reprice({ price: paid, paid, previousRelease: 0, lastRelease: Math.round(5.23 * 3600), anchor: 0, lastRepriced: -1, value: paid, now: 19_000 }, PROD);
   assert.equal(r.action, "lower");
-  assert.equal(r.action !== "keep" && r.price, 3_500n * 10n ** 18n);
+  assert.equal(r.action !== "keep" && r.price, 3_800n * 10n ** 18n);
 });
