@@ -157,7 +157,17 @@ async function main() {
     setInterval(tick, DRIP_EVERY_MS);
     void tick();
   }
+  let lastDiscovery = Date.now();
   for (;;) {
+    // Re-read ENS every minute: a jar listed while the shop runs is watched, repriced and dripped without a restart.
+    if (Date.now() - lastDiscovery > 60_000) {
+      lastDiscovery = Date.now();
+      const found = await discoverJars(ens, "jarrunners.eth", BigInt(process.env.ENS_FROM_BLOCK ?? "0"))
+        .then((f) => f.filter((j) => j.chains.includes(target.chain.id))).catch(() => jars);
+      const added = found.filter((f) => !jars.some((j) => j.name === f.name)).map((f) => f.name);
+      jars.splice(0, jars.length, ...found); // in place: the drip timer holds the same array
+      if (added.length) { log({ event: "discovered", jars: added }); diary?.write({ event: "discovered", jars: added }); }
+    }
     for (const j of jars) {
       try {
         await watch(j);

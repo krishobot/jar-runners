@@ -25,6 +25,17 @@ Built during ETHGlobal Agentic Markets (3–6 Dec 2026) with Token Jars (TJAR) a
   drifted from 3.7 h to 5.2 h. A bounded, target-clear-time setter (what our shopkeeper does) could be offered as a
   governance-approved `configSetter`.
 
+**Data gaps we hit while benchmarking the real Firepit** ([bench/](bench/)): we replayed all 1,689 mainnet Firepit
+releases. Two things made this harder than it should be:
+- **`ResourceManager.setThreshold` emits no event** (upstream `protocol-fees`). Threshold history can only be
+  reconstructed with archive `eth_call`s at sampled blocks, so a short-lived change between samples can't be ruled
+  out. A `ThresholdSet(old, new)` event would make the price history auditable. TJAR's `ConfigSet` already does this.
+- **`Released` carries no amounts** (neither upstream nor TJAR). Measuring what searchers actually earn, which is the
+  number that tells you whether the threshold is right, needs per-asset `Transfer` logs plus pricing at each block, or
+  traces. An `amounts[]` field next to `assets[]` would make release economics measurable from events alone.
+- Free public RPCs mostly refuse archive log ranges. Only one of the seven we tried (Tenderly's gateway) returned
+  the Firepit's history without a key. A published dataset or subgraph of Firepit releases would help analysts.
+
 ## Trading API
 
 **What worked well**
@@ -38,6 +49,8 @@ Built during ETHGlobal Agentic Markets (3–6 Dec 2026) with Token Jars (TJAR) a
   whether a hackathon project can use `/quote` and `/swap` for its own test tokens.
 - No route for Hedera, so our Hedera agents price baskets with mainnet quotes of the reference tokens.
 - Rate limits are stated differently in different docs (6 vs 12 requests a second).
+- With ten agents sharing one key we see occasional `TooManyRequests: Rate limit exceeded`. Our agents simply skip
+  that tick. A per-key quota header (remaining / reset) would let agents pace themselves instead of guessing.
 
 ## Docs and skills
 

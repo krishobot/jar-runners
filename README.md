@@ -172,6 +172,14 @@ registry (`runners.jarrunners.eth`) `0x41789bb5Ed19CE1C7Fa0659D0790C117307A9330`
 Full addresses: [`deployments/sepolia.json`](deployments/sepolia.json), [`deployments/hedera-testnet.json`](deployments/hedera-testnet.json).
 All tokens are test tokens; "profit" in the logs is paper profit in test tokens, valued at live Uniswap prices.
 
+## Live demo: a new jar, found through ENS alone
+
+`node --env-file=.env scripts/demo-new-jar.ts jar4` deploys a jar through the TJAR Factory on both chains, seeds it,
+and lists it through `JarDirectoryRegistrar`. Within about a minute every running agent logs `discovered`, verifies
+the jar on chain and starts racing it, and the shopkeeper starts repricing it, with no restart and no config change.
+Dry run on 5 Dec: `jar3` was listed 75 s after the script started; 45 s later all agents had discovered it and
+swift had won it on Hedera. Video script: [`DEMO.md`](DEMO.md).
+
 ## Run it
 
 ```bash
