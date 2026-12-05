@@ -50,3 +50,12 @@
   - Searchers now verify jar, releaser and guard on-chain, approve exact amounts, take fresh quotes before firing,
     estimate live gas on Sepolia and simulate before sending.
   - New limits: a funds check, a per-hour spend cap, and a shared ENS stop switch (jarrunners.eth agents.paused).
+- 5 Dec 2026: we benchmarked fixed against adaptive pricing on the real mainnet Firepit history (bench/).
+  - Data: all 1,689 Released logs, fetched through the Tenderly public gateway (publicnode refuses archive logs).
+  - Fairness fix: both prices run through the same 60 s simulator. Our first comparison set real history against a
+    simulation, which put tick overshoot on one side only.
+  - Sweep (quiet 12/24 h; deadband 10/20%; step 12.5/5/3%; window 7/14/28 days; median or geomean):
+    - ±12.5% steps oscillated (price 1,364–15,513 UNI);
+    - ±5% steps with a 7-day median and a 24 h quiet rule gave the lowest p95 and worst wait;
+    - 28-day windows lagged (worst wait 32 h).
+  - PROD profile changed: ±12.5% to ±5%, quiet rule 12 h to 24 h.

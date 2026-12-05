@@ -28,11 +28,12 @@ export const DEMO: Policy = {
   targetSeconds: 90, k: 0.5, maxUpBps: 2_500, maxDownBps: 2_000, deadbandBps: 1_000,
   quietSeconds: 135, guardBps: 3_000, floor: 10_000_000n, ceiling: 400_000_000n,
 };
-// Production-like profile for the README (Ethereum mainnet; 1 h target on L2s/Hedera). Applied to a 7-day
-// median interval once a day rather than to each release.
+// Production profile (Ethereum mainnet; 1 h target on L2s/Hedera), tuned by replaying the real Firepit history
+// (bench/replay.ts, 5 Dec 2026): applied once a day to the median interval of the last 7 days, steps capped at +/-5%
+// (12.5% oscillated between 1,364 and 15,513 UNI), quiet rule after 24 h.
 export const PROD: Policy = {
-  targetSeconds: 4 * 3600, k: 0.5, maxUpBps: 1_250, maxDownBps: 1_250, deadbandBps: 2_000,
-  quietSeconds: 12 * 3600, guardBps: 1_000, floor: 0n, ceiling: 2n ** 255n,
+  targetSeconds: 4 * 3600, k: 0.5, maxUpBps: 500, maxDownBps: 500, deadbandBps: 2_000,
+  quietSeconds: 24 * 3600, guardBps: 1_000, floor: 0n, ceiling: 2n ** 255n,
 };
 
 export type JarHistory = {

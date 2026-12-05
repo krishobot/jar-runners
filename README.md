@@ -51,6 +51,33 @@ why, and the outcome) is written to the Hedera Consensus Service topic
 Live result on Hedera testnet, 4 Dec 2026: jar1 was raised 20 → 25 → 31.25 as it cleared in 14 s and 53 s; jar2 was
 cut 200 → 160 → 129.68 while nobody bought it. Four reprices in five minutes.
 
+## Benchmark: fixed price vs Jar Runners, on Uniswap's real jar
+
+Uniswap's own fee jar (the mainnet TokenJar + Firepit) has cleared **1,688 times since 2025-12-29, always at
+a fixed 4,000 UNI**, and nobody has ever changed that price. We downloaded every release from Ethereum logs
+([`bench/fetch-firepit.ts`](bench/fetch-firepit.ts)), rebuilt the fee inflow that the history implies, and ran both
+prices through the same simulator ([`bench/replay.ts`](bench/replay.ts)). The dashboard shows it month by month.
+
+| On the same fee inflow | Fixed 4,000 UNI | Jar Runners (target 4 h) |
+|---|---|---|
+| Typical wait between clears | 4.25 h | **3.52 h** |
+| Bad-day wait (95th percentile) | 11.25 h | **9.15 h** |
+| Worst wait | 26.13 h | **18.63 h** |
+| Fee value sitting idle in the jar (average) | 2,111 UNI | **1,763 UNI** (-16%) |
+| Protocol revenue | 6,692,000 UNI | 6,656,401 UNI (-0.5%) |
+| Price changes | 0 | 166 (at most ±5% a day) |
+
+**What it shows:** at a fixed price, clearing drifted from about 4 h to over 6 h in the second half of 2026 as fee inflow
+fell against the 4,000 UNI price. The controller keeps clearing close to its target, cuts the worst wait by about a
+third, and leaves about a sixth less fee value idle, for about half a percent of revenue.
+
+**Honest limits:** this is a simulation on real data, not a counterfactual on-chain result. It assumes searchers clear
+as soon as a jar is worth 5% more than its price, and that a price change does not change how much fee value flows
+in. Searcher behaviour on mainnet (private order flow, flash-loan unwinds) is richer than that. Revenue cannot rise
+in this model, because the fees are the same either way; the gain is steadier, faster delivery. The tuning sweep
+(step size, window) is in [DECISIONS.md](DECISIONS.md). Our first setting (±12.5% steps) swung between 1,364 and
+15,513 UNI, so the production profile now steps by at most 5% a day.
+
 ## Security model and honest limits
 
 **What a searcher trusts, and what it checks.** ENS says where a jar is; the chain decides whether to believe it.
