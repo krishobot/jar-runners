@@ -39,3 +39,7 @@
 - 4 Dec 2026, live on Hedera testnet (12:24-12:30 UTC): jar1 raised 20 -> 25 (cleared in 14 s) -> 31.25 (cleared in
   53 s); jar2 cut 200 -> 160 -> 129.68 (quiet, worth less than the guard). That is 4 reprices in about 5 minutes,
   with races won by steady (1) and swift (2).
+- 5 Dec 2026: Hedera decision diary. HCS topic 0.0.11740862 (submit key = any one of the four agents' keys, so only
+  our agents can write). On Hedera, searchers log each release decision (inputs, net, margin, reason) and its outcome
+  (won / lost-race / guard-saved), the shopkeeper logs releases seen and every reprice with its reason, and all agents
+  write a heartbeat every 5 minutes. Messages are capped under 1,024 bytes. The dashboard reads them from the mirror node.

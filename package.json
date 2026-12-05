@@ -10,6 +10,7 @@
     "race:local": "bash scripts/local-race.sh"
   },
   "dependencies": {
+    "@hashgraph/sdk": "2.81.0",
     "viem": "2.57.17"
   }
 }

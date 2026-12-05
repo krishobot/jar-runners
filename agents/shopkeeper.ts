@@ -9,6 +9,7 @@ import { hederaTestnet, sepolia } from "viem/chains";
 import { discoverJars, type JarRecord } from "./ens.ts";
 import { cachedQuoter, uniswapQuoter } from "./price.ts";
 import { DEMO, PROD, reprice, type JarHistory } from "./reprice.ts";
+import { openDiary, type Diary } from "./hcs.ts";
 
 const POLICY = process.env.PROFILE === "prod" ? PROD : DEMO;
 const DRIP: Record<string, bigint> = { WBTC: 50_000n, UNI: 3n * 10n ** 18n, LINK: 6n * 10n ** 18n };
@@ -44,6 +45,9 @@ const legacy = target.legacy ? { type: "legacy" as const } : {};
 const quote = cachedQuoter(uniswapQuoter(process.env.UNISWAP_API_KEY!, account.address), 60_000);
 const log = (e: Record<string, unknown>) =>
   console.log(JSON.stringify({ t: new Date().toISOString(), agent: "shopkeeper.jarrunners.eth", chain: target.chain.id, ...e }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+
+let diary: Diary | undefined;
+const lastPrice = new Map<string, bigint>();
 
 type Track = Omit<JarHistory, "price" | "value" | "now"> & { fromBlock: bigint; lastHoldLog: number };
 const tracks = new Map<string, Track>();
@@ -95,11 +99,13 @@ async function watch(j: JarRecord) {
     tr.lastRelease = t;
     tr.paid = e.args.threshold!;
     log({ jar: j.name, event: "release-seen", nonce: e.args.nonce, paid: e.args.threshold, by: e.args.recipient, interval: t - tr.previousRelease, tx: e.transactionHash });
+    diary?.write({ event: "release-seen", jar: j.name, nonce: e.args.nonce, paid: e.args.threshold, interval: t - tr.previousRelease, target: POLICY.targetSeconds, tx: e.transactionHash });
   }
   if (upTo > tr.fromBlock) tr.fromBlock = upTo;
 
   const price = await pub.readContract({ address: j.releaser, abi: releaserAbi, functionName: "threshold", blockNumber: head.number });
   const value = await jarValue(j, head.number);
+  lastPrice.set(j.name, price);
   const r = reprice({ ...tr, price, value, now }, POLICY);
   if (r.action === "keep") {
     if (now - tr.lastHoldLog >= 30) { log({ jar: j.name, event: "hold", price, value, reason: r.reason }); tr.lastHoldLog = now; }
@@ -119,6 +125,8 @@ async function watch(j: JarRecord) {
   const rc = await pub.waitForTransactionReceipt({ hash });
   tr.lastRepriced = await timeOf(rc.blockNumber);
   log({ jar: j.name, event: r.action, rule: r.rule, from: price, to: r.price, factor: r.factor, value, target: POLICY.targetSeconds, reason: r.reason, tx: hash });
+  diary?.write({ event: r.action, rule: r.rule, jar: j.name, from: price, to: r.price, factor: Number(r.factor.toFixed(4)), value, target: POLICY.targetSeconds, reason: r.reason, tx: hash });
+  lastPrice.set(j.name, r.price);
 }
 
 async function dripRound(jars: JarRecord[]) {
@@ -132,6 +140,14 @@ async function dripRound(jars: JarRecord[]) {
 async function main() {
   const jars = (await discoverJars(ens, "jarrunners.eth", BigInt(process.env.ENS_FROM_BLOCK ?? "0"))).filter((j) => j.chains.includes(target.chain.id));
   log({ event: "start", owner: account.address, profile: process.env.PROFILE ?? "demo", policy: POLICY, jars: jars.map((j) => j.name), drip: !!process.env.DRIP });
+  if (target.chain.id === 296 && process.env.HCS_TOPIC_ID) {
+    diary = await openDiary({ evmAddress: account.address, key: process.env.DEPLOYER_KEY!, topicId: process.env.HCS_TOPIC_ID, agent: "shopkeeper.jarrunners.eth", log }).catch((e) => {
+      log({ event: "diary-off", error: String(e).slice(0, 160) });
+      return undefined;
+    });
+    diary?.write({ event: "start", profile: process.env.PROFILE ?? "demo", targetSeconds: POLICY.targetSeconds, jars: jars.map((j) => j.name) });
+    setInterval(() => diary?.write({ event: "heartbeat", prices: Object.fromEntries(lastPrice) }), 5 * 60_000);
+  }
 
   if (process.env.DRIP) {
     const tick = () => dripRound(jars).catch((e) => log({ event: "drip-error", error: String(e).slice(0, 200) }));

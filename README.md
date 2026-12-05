@@ -43,6 +43,11 @@ event's block) it sets `new price = price paid × clamp(√(target ÷ interval),
 so searchers can't force cuts by waiting. Demo target: 90 s. Production profile: 4 h on Ethereum, ±12.5 % steps,
 one decision a day (see [`DECISIONS.md`](DECISIONS.md)).
 
+**Decision diary on Hedera.** Every searcher and shopkeeper decision on Hedera (what the agent saw, what it decided,
+why, and the outcome) is written to the Hedera Consensus Service topic
+[`0.0.11740862`](https://hashscan.io/testnet/topic/0.0.11740862), which only our four agents can write to
+([`agents/hcs.ts`](agents/hcs.ts)).
+
 Live result on Hedera testnet, 4 Dec 2026: jar1 was raised 20 → 25 → 31.25 as it cleared in 14 s and 53 s; jar2 was
 cut 200 → 160 → 129.68 while nobody bought it. Four reprices in five minutes.
 
