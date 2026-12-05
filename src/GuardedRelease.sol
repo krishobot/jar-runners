@@ -45,7 +45,14 @@ contract GuardedRelease {
         (uint256 cost,) = jar.releaseCost();
         IERC20 payToken = IERC20(jar.resource());
 
-        // Take the threshold plus fee from the searcher, and let the releaser collect it from us.
+        // Snapshot balances first, so only what this release delivers counts. Tokens sent to the guard by anyone
+        // else (a donation meant to fake a full jar) never satisfy minOut and never leave with the caller.
+        uint256[] memory before = new uint256[](assets.length);
+        for (uint256 i = 0; i < assets.length; i++) {
+            before[i] = IERC20(assets[i]).balanceOf(address(this));
+        }
+
+        // Take the threshold plus fee from the searcher, and let the releaser collect exactly that from us.
         _ok(address(payToken), payToken.transferFrom(msg.sender, address(this), cost));
         _ok(address(payToken), payToken.approve(releaser, cost));
 
@@ -55,7 +62,7 @@ contract GuardedRelease {
         // Any shortfall reverts everything above, so the searcher's payment comes back too.
         for (uint256 i = 0; i < assets.length; i++) {
             IERC20 token = IERC20(assets[i]);
-            uint256 got = token.balanceOf(address(this));
+            uint256 got = token.balanceOf(address(this)) - before[i];
             if (got < minOut[i]) revert BelowMinOut(assets[i], got, minOut[i]);
             if (got > 0) _ok(assets[i], token.transfer(msg.sender, got));
         }

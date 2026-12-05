@@ -36,3 +36,4 @@ Updated as the build goes on.
 The research and planning behind this project (idea selection, prize analysis, repricing policy) were produced with
 Claude Code research agents during the event. Their conclusions are summarised in `SPEC.md` and `DECISIONS.md`.
 | `agents/hcs.ts`, `agents/hcs.test.ts`, `scripts/hcs-topic.ts`, diary wiring in `runner.ts`/`shopkeeper.ts`, dashboard diary panel | AI-generated, run and checked by the founder |
+| `agents/trust.ts`, `agents/trust.test.ts`, `scripts/ens-guards.ts`, GuardedRelease v2 delta check | AI-generated after an outside code review; reviewed by the founder |

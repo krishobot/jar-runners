@@ -23,7 +23,7 @@
       }
     ]
   },
-  "guard": "0xae5C87b271b0E8D97a9dE0dCb4bfEd2376D67678",
+  "guard": "0xbef50053A920117977171149929A5C47a3c81358",
   "firstGuardedRelease": "0x9d8ea2eebd2be316bab9719586977d6d6bb89f3f7995b85e33c7a9878acd0bba",
   "ens": {
     "name": "jarrunners.eth",
@@ -35,5 +35,7 @@
       "jar1.jarrunners.eth",
       "jar2.jarrunners.eth"
     ]
-  }
+  },
+  "guardV1": "0xae5C87b271b0E8D97a9dE0dCb4bfEd2376D67678",
+  "guardCodehash": "0xa63d3c2551ba77e50b38d62fd85ac2ea412eebf2e085bbdead1a3829b9ae53ab"
 }

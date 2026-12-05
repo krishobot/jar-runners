@@ -36,6 +36,8 @@ const guarded = parseAbiItem("event GuardedReleased(address indexed searcher, ad
 const labelRegistered = parseAbiItem("event LabelRegistered(uint256 indexed tokenId, bytes32 indexed labelHash, string label, address owner, uint64 expiry, address indexed sender)");
 const relAbi = parseAbi(["function threshold() view returns (uint256)", "function nonce() view returns (uint256)"]);
 const erc20 = parseAbi(["function balanceOf(address) view returns (uint256)"]);
+const GUARD_V1 = "0xae5C87b271b0E8D97a9dE0dCb4bfEd2376D67678"; // first guard, same address on both chains (history)
+const guardsFor = (jars, chainId) => [...new Set([GUARD_V1, ...jars.map((j) => j.rec[`jar.guard.${chainId}`] || j.guard).filter(Boolean)].map((a) => a.toLowerCase()))];
 const SEL = { "0x756688fe": "lost race (InvalidNonce)", "0xf5a8d998": "guard saved (BelowMinOut)" };
 
 const $ = (id) => document.getElementById(id);
@@ -48,7 +50,7 @@ async function discoverJars() {
   const sub = await ens.readContract({ address: ethRegistry, abi: parseAbi(["function getSubregistry(string) view returns (address)"]), functionName: "getSubregistry", args: ["jarrunners"] });
   const logs = await ens.getLogs({ address: sub, event: labelRegistered, fromBlock: SEPOLIA_FROM, toBlock: "latest" });
   const labels = [...new Set(logs.map((l) => l.args.label))];
-  const keys = ["jar.address", "jar.releaser", "jar.chains", "jar.resource", "jar.guard", "jar.basket", "description"];
+  const keys = ["jar.address", "jar.releaser", "jar.chains", "jar.resource", "jar.guard", "jar.guard.11155111", "jar.guard.296", "jar.basket", "description"];
   const jars = [];
   for (const label of labels) {
     const name = `${label}.${PARENT}`;
@@ -74,11 +76,11 @@ function renderEns(sub, jars) {
 async function sepoliaEvents(jars) {
   const c = CHAINS[11155111].client;
   const releasers = jars.map((j) => j.releaser);
-  const guard = jars[0]?.guard;
+  const guards = guardsFor(jars, 11155111);
   const [rel, cfg, grd] = await Promise.all([
     c.getLogs({ address: releasers, event: released, fromBlock: SEPOLIA_FROM, toBlock: "latest" }),
     c.getLogs({ address: releasers, event: configSet, fromBlock: SEPOLIA_FROM, toBlock: "latest" }),
-    guard ? c.getLogs({ address: guard, event: guarded, fromBlock: SEPOLIA_FROM, toBlock: "latest" }) : [],
+    c.getLogs({ address: guards, event: guarded, fromBlock: SEPOLIA_FROM, toBlock: "latest" }),
   ]);
   const blocks = new Map();
   const ts = async (bn) => { if (!blocks.has(bn)) blocks.set(bn, Number((await c.getBlock({ blockNumber: bn })).timestamp) * 1000); return blocks.get(bn); };
@@ -102,7 +104,7 @@ async function mirrorLogs(address) {
 
 async function hederaEvents(jars) {
   const out = [];
-  const guard = jars[0]?.guard;
+  const guards = guardsFor(jars, 296);
   for (const j of jars) {
     for (const l of await mirrorLogs(j.releaser)) {
       try {
@@ -111,7 +113,7 @@ async function hederaEvents(jars) {
       } catch { /* other events */ }
     }
   }
-  if (guard) {
+  for (const guard of guards) {
     for (const l of await mirrorLogs(guard)) {
       try {
         const d = decodeEventLog({ abi: [guarded], data: l.data, topics: l.topics });
@@ -122,7 +124,7 @@ async function hederaEvents(jars) {
     for (const addr of Object.keys(WHO)) {
       const r = await fetch(`${MIRROR}/contracts/results?from=${addr}&order=desc&limit=100`).then((x) => x.json()).catch(() => ({}));
       for (const res of r.results || []) {
-        if ((res.to || "").toLowerCase() !== guard.toLowerCase() || res.result === "SUCCESS") continue;
+        if (!guards.includes((res.to || "").toLowerCase()) || res.result === "SUCCESS") continue;
         const sel = (res.error_message || "").slice(0, 10);
         out.push({ chain: 296, kind: "lose", searcher: addr, reason: SEL[sel] || "reverted", t: Number(res.timestamp) * 1000, tx: res.hash });
       }
