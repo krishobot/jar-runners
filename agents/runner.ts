@@ -7,6 +7,7 @@ import { hederaTestnet, sepolia } from "viem/chains";
 import { decide, type Strategy } from "./decide.ts";
 import { discoverJars, type JarRecord } from "./ens.ts";
 import { cachedQuoter, uniswapQuoter } from "./price.ts";
+import { openDiary, type Diary } from "./hcs.ts";
 
 // Founder's call (4 Dec): three personalities. marginBps = profit demanded over cost; haircutBps = minOut slack.
 export const STRATEGIES: Record<string, Strategy> = {
@@ -71,13 +72,21 @@ async function look(j: JarRecord) {
   return { name: j.name, nonce, cost, basket };
 }
 
+// Hedera decision diary (HCS): release decisions and outcomes on Hedera, plus a heartbeat every 5 minutes.
+let diary: Diary | undefined;
+let lastBeat = 0;
+const lastSeen = new Map<string, { decision: string; net: bigint; reason: string }>();
+
 async function tick(jars: JarRecord[]) {
   for (const j of jars) {
     try {
       const view = await look(j);
       const d = decide(view, strategy);
       log({ jar: j.name, nonce: view.nonce, cost: view.cost, basket: view.basket, decision: d.action, net: d.netProfit, reason: d.reason });
+      lastSeen.set(j.name, { decision: d.action, net: d.netProfit, reason: d.reason });
       if (d.action !== "release") continue;
+      diary?.write({ event: "decide-release", jar: j.name, nonce: view.nonce, cost: view.cost, net: d.netProfit, marginBps: strategy.marginBps,
+        basket: view.basket.map((b) => ({ token: b.token, amount: b.amount, value: b.value })), reason: d.reason });
       await ensureAllowance(j.resource, j.guard);
       const hash = await wallet.writeContract({
         address: j.guard, abi: guardAbi, functionName: "release",
@@ -86,9 +95,12 @@ async function tick(jars: JarRecord[]) {
       });
       const r = await pub.waitForTransactionReceipt({ hash });
       log({ jar: j.name, event: r.status === "success" ? "won" : "lost", tx: hash, nonce: d.nonce });
+      diary?.write({ event: r.status === "success" ? "won" : "lost", jar: j.name, nonce: d.nonce, tx: hash });
     } catch (e) {
       const msg = (e as { shortMessage?: string; message: string }).shortMessage ?? (e as Error).message;
-      log({ jar: j.name, event: /InvalidNonce|0x756688fe/.test(msg) ? "lost-race" : /BelowMinOut|0xf5a8d998/.test(msg) ? "guard-saved" : "error", error: msg.slice(0, 200) });
+      const outcome = /InvalidNonce|0x756688fe/.test(msg) ? "lost-race" : /BelowMinOut|0xf5a8d998/.test(msg) ? "guard-saved" : "error";
+      log({ jar: j.name, event: outcome, error: msg.slice(0, 200) });
+      if (outcome !== "error") diary?.write({ event: outcome, jar: j.name });
     }
   }
 }
@@ -97,6 +109,13 @@ async function main() {
   let jars: JarRecord[] = [];
   let lastDiscovery = 0;
   log({ event: "start", address: account.address, strategy });
+  if (target.chain.id === 296 && process.env.HCS_TOPIC_ID) {
+    diary = await openDiary({ evmAddress: account.address, key, topicId: process.env.HCS_TOPIC_ID, agent: who, log }).catch((e) => {
+      log({ event: "diary-off", error: String(e).slice(0, 160) });
+      return undefined;
+    });
+    diary?.write({ event: "start", strategy });
+  }
   for (;;) {
     if (Date.now() - lastDiscovery > 5 * 60_000) {
       jars = (await discoverJars(ens, "jarrunners.eth", ENS_FROM_BLOCK)).filter((j) => j.chains.includes(target.chain.id));
@@ -104,6 +123,10 @@ async function main() {
       log({ event: "discovered", jars: jars.map((j) => j.name) });
     }
     await tick(jars);
+    if (diary && Date.now() - lastBeat > 5 * 60_000) {
+      diary.write({ event: "heartbeat", jars: Object.fromEntries([...lastSeen].map(([k, v]) => [k, { decision: v.decision, net: v.net }])) });
+      lastBeat = Date.now();
+    }
     if (process.env.ONCE) break;
     await new Promise((r) => setTimeout(r, Number(process.env.RUNNER_EVERY_MS ?? 10_000)));
   }

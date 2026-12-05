@@ -13,6 +13,7 @@ const ETH_REGISTRAR_V2 = "0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3";
 const PARENT = "jarrunners.eth";
 const SEPOLIA_FROM = 12268900n; // just before the first deploy
 const RESOURCE_DECIMALS = 6;
+const HCS_TOPIC = "0.0.11740862";
 
 // Public addresses of the demo agents (testnet). Shown as names in the feed.
 const WHO = {
@@ -214,6 +215,28 @@ function renderFeed(jars, events) {
   return counts;
 }
 
+// ---------- Hedera decision diary (HCS) ----------
+async function renderDiary() {
+  $("topicLink").href = `https://hashscan.io/testnet/topic/${HCS_TOPIC}`;
+  const r = await fetch(`${MIRROR}/topics/${HCS_TOPIC}/messages?order=desc&limit=40`).then((x) => x.json()).catch(() => ({}));
+  const rows = (r.messages || []).map((m) => {
+    let e = {};
+    try { e = JSON.parse(atob(m.message)); } catch { e = { event: "?" }; }
+    const t = new Date(Number(m.consensus_timestamp) * 1000).toISOString().slice(5, 19).replace("T", " ");
+    const agent = (e.agent || "").replace(".jarrunners.eth", "");
+    let detail = "";
+    if (e.event === "raise" || e.event === "lower") detail = `${e.jar}: ${usd(BigInt(e.from))} → ${usd(BigInt(e.to))} · ${e.reason || ""}`;
+    else if (e.event === "decide-release") detail = `${e.jar}: net ${usd(BigInt(e.net || 0))} on cost ${usd(BigInt(e.cost || 0))} · ${e.reason || ""}`;
+    else if (e.event === "release-seen") detail = `${e.jar}: paid ${usd(BigInt(e.paid || 0))}, cleared in ${e.interval}s (target ${e.target}s)`;
+    else if (e.event === "heartbeat") detail = e.prices ? Object.entries(e.prices).map(([k, v]) => `${k.split(".")[0]} ${usd(BigInt(v))}`).join(" · ") : Object.entries(e.jars || {}).map(([k, v]) => `${k.split(".")[0]}: ${v.decision}`).join(" · ");
+    else if (e.event === "start") detail = e.strategy ? `margin ${e.strategy.marginBps / 100}%` : `profile ${e.profile}, target ${e.targetSeconds}s`;
+    else detail = e.jar || "";
+    const cls = { won: "t-win", "lost-race": "t-lose", lost: "t-lose", "guard-saved": "t-guard", raise: "t-raise", lower: "t-lower" }[e.event] || "";
+    return `<tr><td>${t}</td><td>${agent}</td><td>${cls ? `<span class="tag ${cls}">${e.event}</span>` : e.event}</td><td class="wrap">${detail}</td></tr>`;
+  });
+  $("diary").querySelector("tbody").innerHTML = rows.join("") || `<tr><td colspan="4" class="muted">no entries yet</td></tr>`;
+}
+
 async function refresh() {
   try {
     const { sub, jars } = await discoverJars();
@@ -223,6 +246,7 @@ async function refresh() {
     await renderJars(jars);
     renderChart(jars, events);
     const c = renderFeed(jars, events);
+    await renderDiary().catch(() => {});
     $("status").innerHTML = `<span>jars via ENS <b>${jars.length}</b></span><span>wins <b>${c.win}</b></span><span>races lost / guard saves (Hedera) <b>${c.lose}</b></span><span>reprices <b>${c.reprice}</b></span><span>updated <b>${new Date().toISOString().slice(11, 19)} UTC</b></span>`;
   } catch (e) {
     $("status").textContent = "error: " + (e.shortMessage || e.message || e);
