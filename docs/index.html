@@ -48,6 +48,7 @@
   canvas { width: 100% !important; }
   .note { font-size: 12px; color: var(--muted); margin-top: 8px; }
   footer { text-align: center; color: var(--muted); font-size: 12px; padding: 20px 16px 30px; }
+  .t-pos { color: #b6f04a; } .t-neg { color: #f87171; }
 </style>
 </head>
 <body>
@@ -64,6 +65,10 @@
   <section class="s4"><h2>Leaderboard</h2><table id="board"><thead><tr><th>Agent</th><th>Wins</th><th>Chains</th></tr></thead><tbody></tbody></table>
     <div class="note">Losses are races lost to <code>InvalidNonce</code> or saved by the guard (<code>BelowMinOut</code>); the loser pays only gas.</div></section>
   <section class="s8"><h2>Race feed</h2><div class="feed"><table id="feed"><thead><tr><th>Time (UTC)</th><th>Chain</th><th>Jar</th><th>Event</th><th>Who</th><th>Tx</th></tr></thead><tbody></tbody></table></div></section>
+  <section class="s12"><h2>Agents: ENS identities and books</h2>
+    <p class="note" id="booksNote">loading…</p>
+    <div class="feed"><table id="books"><thead><tr><th>Agent (ENS)</th><th>Identity</th><th>Chain</th><th>Margin now</th><th>Wins</th><th>Spent</th><th>Basket value</th><th>Gas</th><th>Net (paper)</th><th>Lost races / guard saves</th></tr></thead><tbody></tbody></table></div>
+  </section>
   <section class="s12"><h2>Hedera decision diary (HCS topic <a id="topicLink" target="_blank" rel="noopener">0.0.11740862</a>)</h2>
     <div class="feed"><table id="diary"><thead><tr><th>Consensus time (UTC)</th><th>Agent</th><th>Event</th><th>Detail</th></tr></thead><tbody></tbody></table></div>
     <div class="note">Every searcher and shopkeeper decision on Hedera is written to a Hedera Consensus Service topic that only our four agents can write to. Read live from the Hedera mirror node.</div></section>

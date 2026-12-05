@@ -73,7 +73,10 @@ export async function discoverJars(ens: PublicClient, parent: string, fromBlock:
     const name = `${label}.${parent}`;
     const keys = ["jar.address", "jar.releaser", "jar.chains", "jar.resource", "jar.guard", "jar.guard.11155111", "jar.guard.296", "jar.basket"];
     const text: Record<string, string | null> = {};
-    for (const key of keys) {
+    // Names under jarrunners.eth that are not jars (e.g. runners.jarrunners.eth, the agents) have no jar.address.
+    text["jar.address"] = await ens.getEnsText({ name, key: "jar.address", universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
+    if (!text["jar.address"]) continue;
+    for (const key of keys.slice(1)) {
       text[key] = await ens.getEnsText({ name, key, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
     }
     const rec = parseJarRecords(name, text);

@@ -1,7 +1,7 @@
 // Jar Runners live dashboard. Reads everything from public endpoints in the browser:
 // ENS (Sepolia) for the jar directory, Sepolia RPC logs, and the Hedera mirror node.
 import {
-  createPublicClient, http, parseAbi, parseAbiItem, decodeEventLog, formatUnits,
+  createPublicClient, http, parseAbi, parseAbiItem, decodeEventLog, formatUnits, keccak256, toBytes,
 } from "https://esm.sh/viem@2.57.17";
 import { sepolia, hederaTestnet } from "https://esm.sh/viem@2.57.17/chains";
 
@@ -20,8 +20,11 @@ const WHO = {
   "0xa7f3a3e7421155e1cdf308e5eb6ef93d872f147b": "swift",
   "0xaf4f3b8fee172cbafbb2711a4f354446930a6b14": "steady",
   "0x5e503b12045dfdebe5b34297e2e51bed2013ec55": "greedy",
-  "0x7ea09e575abe281d343acd0ba109d04633b38660": "shopkeeper",
+  "0xef55ec47e63a53f7b258afe8640bdc02e934f996": "learner",
+  "0x7ea09e575abe281d343acd0ba109d04633b38660": "shop",
 };
+const AGENTS = ["shop", "swift", "steady", "greedy", "learner"];
+const HEDERA_COIN_TYPE = 2147483944n; // ENSIP-11: 0x80000000 | 296
 const who = (a) => WHO[(a || "").toLowerCase()] || (a ? a.slice(0, 6) + "…" + a.slice(-4) : "?");
 
 const CHAINS = {
@@ -54,8 +57,9 @@ async function discoverJars() {
   const jars = [];
   for (const label of labels) {
     const name = `${label}.${PARENT}`;
-    const rec = {};
-    for (const k of keys) rec[k] = await ens.getEnsText({ name, key: k, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
+    const rec = { "jar.address": await ens.getEnsText({ name, key: "jar.address", universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null) };
+    if (!rec["jar.address"]) continue; // not a jar (e.g. runners.jarrunners.eth, the agents)
+    for (const k of keys.slice(1)) rec[k] = await ens.getEnsText({ name, key: k, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
     if (!rec["jar.releaser"]) continue;
     jars.push({
       name, label, rec, jar: rec["jar.address"], releaser: rec["jar.releaser"], guard: rec["jar.guard"],
@@ -69,6 +73,7 @@ function renderEns(sub, jars) {
   $("ens").innerHTML = `<div><b>${PARENT}</b> <span class="muted">· subregistry ${sub.slice(0, 10)}…</span></div>` +
     jars.map((j) => `<div class="node">↳ <b>${j.name}</b>${Object.entries(j.rec).filter(([k]) => k !== "description").map(([k, v]) =>
       `<div class="rec">${k} = ${k === "jar.basket" ? JSON.parse(v).map((b) => b.symbol).join(", ") + " (priced as real tokens)" : v}</div>`).join("")}</div>`).join("") +
+    `<div class="node">↳ <b>runners.${PARENT}</b><div class="rec">${AGENTS.map((x) => `${x}.runners.${PARENT}`).join(" · ")}</div><div class="rec">each owned by that agent's key; addr on Ethereum + Hedera; role, strategy, Hedera account, diary, code as text records</div></div>` +
     `<div class="note">Names exist only for jars the TJAR factory really deployed (checked on-chain by JarDirectoryRegistrar). Agents read every fact above by resolution; nothing is hard-coded.</div>`;
 }
 
@@ -218,22 +223,92 @@ function renderFeed(jars, events) {
 }
 
 // ---------- Hedera decision diary (HCS) ----------
+// ---------- Agents: ENS identity + books ----------
+const regAbi = parseAbi([
+  "function getSubregistry(string label) view returns (address)",
+  "function getState(uint256 anyId) view returns ((uint8 status, uint64 expiry, address latestOwner, uint256 tokenId, uint256 resource))",
+]);
+async function agentIdentities(sub) {
+  const runnersReg = await ens.readContract({ address: sub, abi: regAbi, functionName: "getSubregistry", args: ["runners"] });
+  return Object.fromEntries(await Promise.all(AGENTS.map(async (a) => {
+    const name = `${a}.runners.jarrunners.eth`;
+    const [state, eth, hed] = await Promise.all([
+      ens.readContract({ address: runnersReg, abi: regAbi, functionName: "getState", args: [BigInt(keccak256(toBytes(a)))] }),
+      ens.getEnsAddress({ name, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null),
+      ens.getEnsAddress({ name, coinType: HEDERA_COIN_TYPE, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null),
+    ]);
+    const owner = state.status ? state.latestOwner : null;
+    const ok = !!owner && !!eth && !!hed && owner.toLowerCase() === eth.toLowerCase() && eth.toLowerCase() === hed.toLowerCase();
+    return [a, { name, owner, eth, hed, ok }];
+  })));
+}
+
+async function diaryMessages(pages = 3) {
+  const out = [];
+  let url = `${MIRROR}/topics/${HCS_TOPIC}/messages?order=desc&limit=100`;
+  for (let i = 0; i < pages && url; i++) {
+    const r = await fetch(url).then((x) => x.json()).catch(() => ({}));
+    for (const m of r.messages || []) {
+      let e = {};
+      try { e = JSON.parse(atob(m.message)); } catch { e = { event: "?" }; }
+      out.push({ ...e, ts: Number(m.consensus_timestamp) * 1000 });
+    }
+    url = r.links && r.links.next ? new URL(r.links.next, MIRROR).href : null;
+  }
+  return out;
+}
+
+function renderBooks(ids, msgs) {
+  const latest = new Map(); // agent|chain -> newest heartbeat carrying a ledger
+  for (const m of msgs) {
+    if (m.event !== "heartbeat" || !m.ledger) continue;
+    const k = `${(m.agent || "").split(".")[0]}|${m.chain || 296}`;
+    if (!latest.has(k)) latest.set(k, m);
+  }
+  const gas = (v, chain) => chain === 296 ? `${(Number(v) / 1e18).toFixed(3)} HBAR` : `$${usd(BigInt(v))}`;
+  const rows = [];
+  for (const a of AGENTS.filter((x) => x !== "shop")) {
+    const id = ids[a];
+    for (const chain of [11155111, 296]) {
+      const h = latest.get(`${a}|${chain}`);
+      const l = h && h.ledger;
+      const net = l ? BigInt(l.net) : null;
+      const first = chain === 11155111;
+      rows.push(`<tr><td>${first ? `<b>${id.name}</b>` : ""}</td>
+        <td>${first ? (id.ok ? `<span class="tag t-win">verified</span> <span class="muted">${id.eth.slice(0, 6)}…${id.eth.slice(-4)}</span>` : `<span class="tag t-lose">unverified</span>`) : ""}</td>
+        <td>${CHAINS[chain].label}</td><td>${h ? (h.marginBps / 100).toFixed(1) + "%" : "–"}${a === "learner" ? ' <span class="muted">(adaptive)</span>' : ""}</td>
+        <td>${l ? l.wins : "–"}</td><td>${l ? "$" + usd(BigInt(l.spent)) : "–"}</td><td>${l ? "$" + usd(BigInt(l.paperValue)) : "–"}</td>
+        <td>${l ? gas(chain === 296 ? l.gasNative : l.gasValue, chain) : "–"}</td>
+        <td>${net === null ? "–" : `<span class="${net >= 0n ? "t-pos" : "t-neg"}">${net >= 0n ? "+" : "−"}$${usd(net >= 0n ? net : -net)}</span>`}</td>
+        <td>${l ? `${l.lostRaces} / ${l.guardSaved}` : "–"}</td></tr>`);
+    }
+  }
+  $("books").querySelector("tbody").innerHTML = rows.join("");
+  const since = [...latest.values()].map((h) => h.ledger.since).sort()[0];
+  $("booksNote").textContent = `Each name is owned by that agent's own key. "Verified" means the ENS owner and the addr records on Ethereum (coin type 60) and Hedera (${HEDERA_COIN_TYPE}) are the same address, so anyone can pay an agent by name on either chain. Books come from each agent's latest heartbeat in the Hedera diary${since ? `, counted since ${since.slice(0, 16).replace("T", " ")} UTC` : ""}. Basket value is the fresh Uniswap quote at release time (mainnet prices of the real tokens), so net is paper profit. Hedera gas is shown in HBAR, which no Uniswap route prices.`;
+}
+
 async function renderDiary() {
   $("topicLink").href = `https://hashscan.io/testnet/topic/${HCS_TOPIC}`;
-  const r = await fetch(`${MIRROR}/topics/${HCS_TOPIC}/messages?order=desc&limit=40`).then((x) => x.json()).catch(() => ({}));
-  const rows = (r.messages || []).map((m) => {
-    let e = {};
-    try { e = JSON.parse(atob(m.message)); } catch { e = { event: "?" }; }
-    const t = new Date(Number(m.consensus_timestamp) * 1000).toISOString().slice(5, 19).replace("T", " ");
-    const agent = (e.agent || "").replace(".jarrunners.eth", "");
+  const msgs = await diaryMessages(3);
+  renderDiaryRows(msgs.slice(0, 60));
+  return msgs;
+}
+
+function renderDiaryRows(msgs) {
+  const rows = msgs.map((e) => {
+    const t = new Date(e.ts).toISOString().slice(5, 19).replace("T", " ");
+    const agent = (e.agent || "").replace(".runners.jarrunners.eth", "").replace(".jarrunners.eth", "") + (e.chain ? ` · ${(CHAINS[e.chain] && CHAINS[e.chain].label) || e.chain}` : "");
     let detail = "";
     if (e.event === "raise" || e.event === "lower") detail = `${e.jar}: ${usd(BigInt(e.from))} → ${usd(BigInt(e.to))} · ${e.reason || ""}`;
     else if (e.event === "decide-release") detail = `${e.jar}: net ${usd(BigInt(e.net || 0))} on cost ${usd(BigInt(e.cost || 0))} · ${e.reason || ""}`;
     else if (e.event === "release-seen") detail = `${e.jar}: paid ${usd(BigInt(e.paid || 0))}, cleared in ${e.interval}s (target ${e.target}s)`;
     else if (e.event === "heartbeat") detail = e.prices ? Object.entries(e.prices).map(([k, v]) => `${k.split(".")[0]} ${usd(BigInt(v))}`).join(" · ") : Object.entries(e.jars || {}).map(([k, v]) => `${k.split(".")[0]}: ${v.decision}`).join(" · ");
+    else if (e.event === "adapt") detail = `${e.jar}: margin ${(e.fromBps / 100).toFixed(1)}% → ${(e.toBps / 100).toFixed(1)}% · ${e.why}`;
+    else if (e.event === "won" && e.value) detail = `${e.jar}: paid ${usd(BigInt(e.cost))}, basket worth ${usd(BigInt(e.value))}`;
     else if (e.event === "start") detail = e.strategy ? `margin ${e.strategy.marginBps / 100}%` : `profile ${e.profile}, target ${e.targetSeconds}s`;
     else detail = e.jar || "";
-    const cls = { won: "t-win", "lost-race": "t-lose", lost: "t-lose", "guard-saved": "t-guard", raise: "t-raise", lower: "t-lower" }[e.event] || "";
+    const cls = { adapt: "t-raise", won: "t-win", "lost-race": "t-lose", lost: "t-lose", "guard-saved": "t-guard", raise: "t-raise", lower: "t-lower" }[e.event] || "";
     return `<tr><td>${t}</td><td>${agent}</td><td>${cls ? `<span class="tag ${cls}">${e.event}</span>` : e.event}</td><td class="wrap">${detail}</td></tr>`;
   });
   $("diary").querySelector("tbody").innerHTML = rows.join("") || `<tr><td colspan="4" class="muted">no entries yet</td></tr>`;
@@ -277,7 +352,8 @@ async function refresh() {
     await renderJars(jars);
     renderChart(jars, events);
     const c = renderFeed(jars, events);
-    await renderDiary().catch(() => {});
+    const [msgs, ids] = await Promise.all([renderDiary().catch(() => []), agentIdentities(sub).catch(() => null)]);
+    if (ids) renderBooks(ids, msgs);
     $("status").innerHTML = `<span>jars via ENS <b>${jars.length}</b></span><span>wins <b>${c.win}</b></span><span>races lost / guard saves (Hedera) <b>${c.lose}</b></span><span>reprices <b>${c.reprice}</b></span><span>updated <b>${new Date().toISOString().slice(11, 19)} UTC</b></span>`;
   } catch (e) {
     $("status").textContent = "error: " + (e.shortMessage || e.message || e);

@@ -38,3 +38,4 @@ Claude Code research agents during the event. Their conclusions are summarised i
 | `agents/hcs.ts`, `agents/hcs.test.ts`, `scripts/hcs-topic.ts`, diary wiring in `runner.ts`/`shopkeeper.ts`, dashboard diary panel | AI-generated, run and checked by the founder |
 | `agents/trust.ts`, `agents/trust.test.ts`, `scripts/ens-guards.ts`, GuardedRelease v2 delta check | AI-generated after an outside code review; reviewed by the founder |
 | `bench/` (Firepit fetch + replay), dashboard benchmark panel | AI-generated; numbers reproduced by `node bench/replay.ts` |
+| `agents/adapt.ts`, `agents/identity.ts`, `agents/ledger.ts` (+ tests), `scripts/ens-agents.ts`, dashboard books panel | AI-generated after a second outside review; behaviour checked live on Sepolia and Hedera |

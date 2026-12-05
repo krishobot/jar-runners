@@ -28,11 +28,12 @@ anyone who pays the jar's threshold in one resource token takes everything insid
 
 **Searchers** ([`agents/decide.ts`](agents/decide.ts#L36-L61)), every 10 s for each jar found through ENS:
 
-1. Read the jar's nonce, release cost and basket balances **at one pinned block** ([`runner.ts`](agents/runner.ts#L59-L72)).
+1. Read the jar's nonce, release cost and basket balances **at one pinned block** ([`runner.ts`](agents/runner.ts#L136-L148)).
 2. Value each basket token with a live Uniswap Trading API quote of the real token it stands for, taken from the
    jar's `jar.basket` ENS record ([`price.ts`](agents/price.ts#L13-L31)).
 3. `net = basket value − release cost − expected gas`. Race only if `net ≥ margin × cost`. Each searcher has its own
-   margin: swift 5 %, steady 12 %, greedy 30 % ([`runner.ts`](agents/runner.ts#L12-L16)).
+   margin: swift 5 %, steady 12 %, greedy 30 % ([`runner.ts`](agents/runner.ts#L18-L25)), and **learner**, which sets
+   its own (below).
 4. Release through `GuardedRelease` with `minOut` = what it saw minus a small haircut, at the exact nonce it priced.
    If another searcher was first, TJAR reverts with `InvalidNonce`; if the jar was emptied, the guard reverts with
    `BelowMinOut`. Either way the loser keeps its payment and pays only gas.
@@ -40,13 +41,28 @@ anyone who pays the jar's threshold in one resource token takes everything insid
 **Shopkeeper** ([`agents/reprice.ts`](agents/reprice.ts#L72-L108)): after each release (timed from the `Released`
 event's block) it sets `new price = price paid × clamp(√(target ÷ interval), −20 %, +25 %)`, ignoring misses within
 ±10 %. If nobody takes a jar for 135 s it cuts the price, but only while the jar is worth less than 1.3× its price,
-so searchers can't force cuts by waiting. Demo target: 90 s. Production profile: 4 h on Ethereum, ±12.5 % steps,
-one decision a day (see [`DECISIONS.md`](DECISIONS.md)).
+so searchers can't force cuts by waiting. Demo target: 90 s. Production profile: 4 h on Ethereum, ±5 % steps,
+one decision a day, tuned on Uniswap's real jar history (see the benchmark below and (see [`DECISIONS.md`](DECISIONS.md)).
 
-**Decision diary on Hedera.** Every searcher and shopkeeper decision on Hedera (what the agent saw, what it decided,
-why, and the outcome) is written to the Hedera Consensus Service topic
-[`0.0.11740862`](https://hashscan.io/testnet/topic/0.0.11740862), which only our four agents can write to
-([`agents/hcs.ts`](agents/hcs.ts)).
+**The learner** ([`agents/adapt.ts`](agents/adapt.ts#L44-L77)) is a fourth searcher with no fixed margin. It starts
+at 15 % and moves its own margin on what happens to it: a lost race lowers it 15 % (bid sooner), a win raises it 5 %
+(probe for more), a rival emptying a jar pulls it halfway toward just under the most eager rival it has seen (estimated
+from its last view of the jar before it was emptied), and a release that fails on chain raises its floor. Every change
+and its reason goes to its log and the Hedera diary, and what it learned survives restarts. First live hour (5 Dec):
+it began at 15 %, lost races, then saw that rivals only took jars at 34 % or more. In this demo, fee drips land in
+lumps, so a thin margin buys no speed. It raised its margin to about 35 % and kept winning its share at a higher margin
+per win. Rules are bounded (3 %–40 %) and tested ([`agents/adapt.test.ts`](agents/adapt.test.ts)).
+
+**Agent books.** Each searcher keeps a ledger ([`agents/ledger.ts`](agents/ledger.ts)): wins, what it paid, the fresh
+Uniswap value of each basket at release, gas (native, and in dollars where Uniswap prices it), net paper profit, lost
+races and guard saves. It publishes the ledger in its diary heartbeat every 5 minutes, and the dashboard shows one row
+per agent and chain.
+
+**Decision diary on Hedera.** Every decision on **both chains** (what the agent saw, what it decided, why, and the
+outcome) is written to the Hedera Consensus Service topic
+[`0.0.11740862`](https://hashscan.io/testnet/topic/0.0.11740862), tagged with its chain ([`agents/hcs.ts`](agents/hcs.ts)).
+Only the operator key and the first three searchers' keys can submit to it. The topic's key list is fixed, so the
+learner's entries are signed with the operator key and carry the learner's name.
 
 Live result on Hedera testnet, 4 Dec 2026: jar1 was raised 20 → 25 → 31.25 as it cleared in 14 s and 53 s; jar2 was
 cut 200 → 160 → 129.68 while nobody bought it. Four reprices in five minutes.
@@ -119,6 +135,13 @@ Before paying, every searcher ([`agents/trust.ts`](agents/trust.ts), [`agents/ru
   The registrar verifies the jar against the factory ([`JarDirectoryRegistrar.sol` lines 68–80](src/JarDirectoryRegistrar.sol#L68-L80)).
 - Agents discover jars from the subregistry's `LabelRegistered` events and read every fact by resolution through the
   Universal Resolver ([`agents/ens.ts` lines 62–76](agents/ens.ts#L62-L76)). No jar address is hard-coded in any agent.
+- **Every agent has its own ENS identity**: `shop`, `swift`, `steady`, `greedy` and `learner` `.runners.jarrunners.eth`
+  ([`scripts/ens-agents.ts`](scripts/ens-agents.ts)). Each name is **owned by that agent's own key** and resolves to it
+  on Ethereum (coin type 60) and on Hedera testnet (ENSIP-11 coin type `2147483944`), so anyone can pay an agent by name
+  on either chain. Text records publish its role, strategy, Hedera account, diary topic and the code it runs. At
+  startup every agent checks its own name (owner and both addr records must equal its signing address,
+  [`agents/identity.ts`](agents/identity.ts#L14-L19)), logs `identity-verified`, and puts the result in its first diary
+  entry. The dashboard re-checks all five in the browser.
 - Note: the name owner (our deployer) also holds all roles on the subregistry; the "factory jars only" check applies
   to everyone who lists through the registrar.
 
@@ -131,10 +154,20 @@ The same contract addresses on both chains (same deployer and nonces).
 | TJAR Factory | `0x2FEf4c64dEA95402c332c946d1EdDcdbdC414a30` |
 | jar1 / releaser1 | `0x3Ac3948D0072B1155F73818705A470782A8321AC` / `0xDe853d3125436a94DCabBdD2686a6a9F9a0a945f` |
 | jar2 / releaser2 | `0x9813b409359cACdaa2a8213417fDB88f509BB1a4` / `0xE9d14bac7e4f2a5010CA018576B9858Ca891CB3b` |
-| GuardedRelease | `0xae5C87b271b0E8D97a9dE0dCb4bfEd2376D67678` |
+| GuardedRelease v2 (current) | Sepolia `0xbef50053A920117977171149929A5C47a3c81358`, Hedera `0x3745Aae3045e74813C4a60552bf0F9bC605fA820` (same bytecode, hash `0xa63d3c25…53ab`) |
+| GuardedRelease v1 (retired 5 Dec, approvals revoked) | `0xae5C87b271b0E8D97a9dE0dCb4bfEd2376D67678` |
+
+| Agent (ENS, Sepolia) | Address (same on both chains) | Hedera account |
+|---|---|---|
+| `shop.runners.jarrunners.eth` | `0x7ea09E575aBE281D343Acd0ba109d04633B38660` | `0.0.11727064` |
+| `swift.runners.jarrunners.eth` | `0xA7f3A3E7421155e1cdF308e5EB6ef93d872F147B` | `0.0.11727581` |
+| `steady.runners.jarrunners.eth` | `0xaf4f3B8fEE172cbAfbb2711A4F354446930a6b14` | `0.0.11727583` |
+| `greedy.runners.jarrunners.eth` | `0x5E503b12045DfdEbe5b34297E2E51BED2013Ec55` | `0.0.11727593` |
+| `learner.runners.jarrunners.eth` | `0xeF55eC47e63a53F7B258Afe8640bdc02e934F996` | `0.0.11741349` |
 
 ENS (Sepolia): `jarrunners.eth`, resolver `0x14192A884b5bd366d9387008bf559Ce4A2B6041a`, subregistry
-`0x0cD1088674fC0Ef22fF78916d4dB23BA95083bcA`, registrar `0xdca69b46c47d1f29e748991dd868f29c5ff890c3`.
+`0x0cD1088674fC0Ef22fF78916d4dB23BA95083bcA`, registrar `0xdca69b46c47d1f29e748991dd868f29c5ff890c3`; agents'
+registry (`runners.jarrunners.eth`) `0x41789bb5Ed19CE1C7Fa0659D0790C117307A9330`.
 
 Full addresses: [`deployments/sepolia.json`](deployments/sepolia.json), [`deployments/hedera-testnet.json`](deployments/hedera-testnet.json).
 All tokens are test tokens; "profit" in the logs is paper profit in test tokens, valued at live Uniswap prices.
