@@ -106,4 +106,22 @@ contract GuardedReleaseTest is Test {
         vm.expectRevert(GuardedRelease.LengthMismatch.selector);
         guard.release(releaser, 0, _assets(), new uint256[](1), 0);
     }
+
+    function test_donated_tokens_cannot_fake_a_full_jar() public {
+        // An attacker pre-loads the guard so a balance-only check would pass on an empty jar.
+        wbtc.mint(address(guard), 5e18);
+        vm.prank(searcher);
+        vm.expectRevert(abi.encodeWithSelector(GuardedRelease.BelowMinOut.selector, address(wbtc), 0, 5e18));
+        guard.release(releaser, 0, _assets(), _minOut(5e18, 0), 0);
+        assertEq(usdc.balanceOf(searcher), 1_000e18);
+    }
+
+    function test_searcher_gets_only_what_the_jar_delivered() public {
+        wbtc.mint(address(guard), 3e18); // stray tokens already sitting in the guard
+        wbtc.mint(jar, 5e18);
+        vm.prank(searcher);
+        guard.release(releaser, 0, _assets(), _minOut(5e18, 0), 0);
+        assertEq(wbtc.balanceOf(searcher), 5e18);
+        assertEq(wbtc.balanceOf(address(guard)), 3e18);
+    }
 }

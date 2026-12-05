@@ -15,6 +15,8 @@ export type JarRecord = {
   chains: number[];
   resource: `0x${string}`;
   guard: `0x${string}`;
+  /** Per-chain guard addresses (jar.guard.<chainId>); falls back to jar.guard. */
+  guards: Record<number, `0x${string}`>;
   basket: BasketEntry[];
 };
 
@@ -41,6 +43,9 @@ export function parseJarRecords(name: string, text: Record<string, string | null
     chains,
     resource: text["jar.resource"] as `0x${string}`,
     guard: text["jar.guard"] as `0x${string}`,
+    guards: Object.fromEntries(
+      chains.map((c) => [c, (text[`jar.guard.${c}`] || text["jar.guard"]) as `0x${string}`]),
+    ),
     basket,
   };
 }
@@ -66,7 +71,7 @@ export async function discoverJars(ens: PublicClient, parent: string, fromBlock:
   const jars: JarRecord[] = [];
   for (const label of labels) {
     const name = `${label}.${parent}`;
-    const keys = ["jar.address", "jar.releaser", "jar.chains", "jar.resource", "jar.guard", "jar.basket"];
+    const keys = ["jar.address", "jar.releaser", "jar.chains", "jar.resource", "jar.guard", "jar.guard.11155111", "jar.guard.296", "jar.basket"];
     const text: Record<string, string | null> = {};
     for (const key of keys) {
       text[key] = await ens.getEnsText({ name, key, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
@@ -75,4 +80,10 @@ export async function discoverJars(ens: PublicClient, parent: string, fromBlock:
     if (rec) jars.push(rec);
   }
   return jars;
+}
+
+/** The shared stop switch: if jarrunners.eth's text record `agents.paused` is "true", every agent stops trading. */
+export async function agentsPaused(ens: PublicClient, parent: string): Promise<boolean> {
+  const v = await ens.getEnsText({ name: parent, key: "agents.paused", universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
+  return (v ?? "").trim().toLowerCase() === "true";
 }

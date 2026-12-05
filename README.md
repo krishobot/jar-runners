@@ -51,6 +51,29 @@ why, and the outcome) is written to the Hedera Consensus Service topic
 Live result on Hedera testnet, 4 Dec 2026: jar1 was raised 20 → 25 → 31.25 as it cleared in 14 s and 53 s; jar2 was
 cut 200 → 160 → 129.68 while nobody bought it. Four reprices in five minutes.
 
+## Security model and honest limits
+
+**What a searcher trusts, and what it checks.** ENS says where a jar is; the chain decides whether to believe it.
+Before paying, every searcher ([`agents/trust.ts`](agents/trust.ts), [`agents/runner.ts`](agents/runner.ts)):
+
+| Risk | Defence |
+|---|---|
+| ENS records point to a fake jar or releaser | The jar and releaser must point to each other on-chain, and the releaser's resource token must match the record. Names themselves are only issued by `JarDirectoryRegistrar` for jars the TJAR factory deployed |
+| ENS points to a malicious "guard" | The guard's bytecode hash must equal the pinned GuardedRelease v2 hash (`0xa63d3c25…53ab`, identical on Sepolia and Hedera) |
+| A compromised guard drains the searcher | Approvals are **exact**: the guard may pull only this release's price, never an unlimited allowance |
+| Paying for an empty, raced or re-priced jar | GuardedRelease reverts unless each asset **delivered by this release** (balance after minus balance before) meets `minOut`; TJAR's nonce rejects stale releases; every release is **simulated** first, so losers usually pay nothing |
+| Someone pre-loads the guard to fake a full jar | Covered by the before/after balance check ([test](test/GuardedRelease.t.sol)) |
+| Stale prices | A fresh, exact-amount Uniswap quote is taken right before firing; gas is estimated live on Sepolia |
+| Runaway spending | A rolling per-hour spend cap per agent (`SPEND_CAP_PER_HOUR`), a funds check before racing, and a **shared stop switch**: setting the ENS text record `agents.paused = true` on `jarrunners.eth` halts every agent within a minute |
+
+**Honest limits.**
+- All assets are test tokens. Baskets are valued with live mainnet Uniswap quotes of the real tokens they stand for, so
+  "profit" is paper profit; it does not prove that the same liquidity exists on Sepolia or Hedera.
+- Searchers do not yet swap won baskets back into the resource token, so realised profit is not shown.
+- Agents hold testnet private keys on an always-on server. A production deployment would use a smart account with
+  on-chain spending limits, and a cold Safe as the jar owner with the shopkeeper only as `configSetter`.
+- On Hedera, gas cost uses a configured value because no Uniswap route prices HBAR.
+
 ## Uniswap integration (exact code)
 
 - **TJAR, unmodified**, deployed from the [`lib/tjar`](lib/tjar) submodule (pinned at `f7642c6`) by

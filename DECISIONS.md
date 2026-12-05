@@ -43,3 +43,10 @@
   our agents can write). On Hedera, searchers log each release decision (inputs, net, margin, reason) and its outcome
   (won / lost-race / guard-saved), the shopkeeper logs releases seen and every reprice with its reason, and all agents
   write a heartbeat every 5 minutes. Messages are capped under 1,024 bytes. The dashboard reads them from the mirror node.
+- 5 Dec 2026: security pass after an outside code review.
+  - GuardedRelease v2 checks per-release balance deltas; new tests cover donated tokens. v2 is deployed at Sepolia
+    0xbef50053…1358 and Hedera 0x3745Aae3…A820; the bytecode hash 0xa63d3c25…53ab is identical on both chains.
+  - ENS records jar.guard.<chainId> point to v2.
+  - Searchers now verify jar, releaser and guard on-chain, approve exact amounts, take fresh quotes before firing,
+    estimate live gas on Sepolia and simulate before sending.
+  - New limits: a funds check, a per-hour spend cap, and a shared ENS stop switch (jarrunners.eth agents.paused).

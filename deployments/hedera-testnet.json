@@ -23,10 +23,12 @@
       }
     ]
   },
-  "guard": "0xae5C87b271b0E8D97a9dE0dCb4bfEd2376D67678",
+  "guard": "0x3745Aae3045e74813C4a60552bf0F9bC605fA820",
   "firstGuardedRelease": "0x5f15ef74f1458923da5343ff65d4a931514410fd811fe0bae6547f8653af78aa",
   "hcs": {
     "decisionTopic": "0.0.11740862",
     "submitKey": "any one of the shopkeeper and the three searchers"
-  }
+  },
+  "guardV1": "0xae5C87b271b0E8D97a9dE0dCb4bfEd2376D67678",
+  "guardCodehash": "0xa63d3c2551ba77e50b38d62fd85ac2ea412eebf2e085bbdead1a3829b9ae53ab"
 }
